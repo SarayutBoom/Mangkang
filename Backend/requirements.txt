@@ -1,0 +1,5 @@
+fastapi[standard]
+sqlmodel
+
+# สำหรับขั้นถัดไปเมื่อสลับจาก SQLite ไปเชื่อม PostgreSQL จริง ค่อยเปิดคอมเมนต์บรรทัดล่างนี้:
+# psycopg2-binary

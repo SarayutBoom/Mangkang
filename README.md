@@ -1,4 +1,4 @@
-# 📦 Mangkang Flow — หมาระบบจัดการสต็อกและเอกสารธุรกิจเครื่องเขียนครบวงจร
+# 📦 Mangkang Flow — ระบบจัดการสต็อกและเอกสารธุรกิจเครื่องเขียนครบวงจร
 
 **Mangkang Flow** เป็นระบบ Web Application สำหรับบริหารจัดการคลังสินค้าเครื่องเขียน ฐานข้อมูลลูกค้า การออกเอกสารทางธุรกิจแบบเชื่อมโยงอัตโนมัติ 4 ขั้นตอน และรายงานเชิงวิเคราะห์สำหรับผู้บริหาร พัฒนาขึ้นสำหรับกรณีศึกษา **หจก. เจริญทรัพย์ มั่งคั่ง (Charoensap Mangkang) จ.ภูเก็ต** ในรายวิชากระบวนการซอฟต์แวร์ (Software Process)
 
@@ -47,42 +47,49 @@
 
 ## 📂 โครงสร้างโปรเจกต์ (Project Structure)
 
+โปรเจกต์ถูกแบ่งออกเป็น 3 โฟลเดอร์หลัก ได้แก่ `Mockup`, `Frontend` และ `Backend`:
+
 ```text
 Mangkang/
-├── index.html                        # หน้าหลักและลิงก์ฟอนต์ Inter & Noto Sans Thai
-├── package.json                      # รายการ Dependencies และ Scripts
+├── Frontend/                         # ส่วนหน้าเว็บใช้งานจริง (กำลังพัฒนาเชื่อมต่อ API)
+├── Backend/                          # ส่วนเซิร์ฟเวอร์ API และเชื่อมต่อฐานข้อมูล PostgreSQL
+├── Mockup/                           # ต้นแบบ Interactive Prototype (React + Vite + Mock Data)
+│   ├── index.html                    # หน้าหลักและลิงก์ฟอนต์ Inter & Noto Sans Thai
+│   ├── package.json                  # รายการ Dependencies และ Scripts ของตัว Mockup
+│   └── src/
+│       ├── main.jsx                  # จุดเริ่มต้นการทำงานของ React
+│       ├── index.css                 # Tailwind CSS และสไตล์สำหรับการพิมพ์กระดาษ A4
+│       ├── App.jsx                   # Global State และ Business Logic หลักของต้นแบบ
+│       ├── data/
+│       │   └── mockData.js           # ข้อมูลจำลองเริ่มต้น (สินค้า, ลูกค้า, เอกสาร, ประวัติสต็อก, ผู้ใช้)
+│       ├── utils/
+│       │   └── helpers.jsx           # ฟังก์ชันคำนวณ VAT, แปลงบาทไทย, Export CSV, PaginationBar และ RBAC
+│       ├── components/
+│       │   └── layout/
+│       │       ├── Sidebar.jsx       # แถบเมนูด้านซ้ายตามสิทธิ์ผู้ใช้งาน (RBAC)
+│       │       └── Header.jsx        # ช่องค้นหา, กระดิ่งแจ้งเตือนสต็อกต่ำ และปุ่มสลับผู้ใช้งาน
+│       └── views/
+│           ├── DashboardView.jsx     # หน้าแดชบอร์ดผู้บริหารและกราฟเปรียบเทียบยอดขาย
+│           ├── SalesView.jsx         # หน้าจัดการเอกสารธุรกิจ 4 ขั้นตอน, ระบบ Void และพิมพ์ A4
+│           ├── CustomersView.jsx     # หน้าจัดการฐานข้อมูลลูกค้าและเงื่อนไข VAT 3 รูปแบบ
+│           ├── WarehouseView.jsx     # หน้าคลังสินค้า, รับเข้า, แก้ไขสต็อก, เคลม และประวัติเช็คสต็อก
+│           ├── ReportsView.jsx       # หน้าศูนย์ออกรายงานธุรกิจ 6 หมวดหมู่ พร้อมปุ่ม Export Excel
+│           └── AdminView.jsx         # หน้าจัดการบัญชีผู้ใช้งานและสิทธิ์ระบบ
 ├── Mangkang_Diagrams_For_Gemini.md   # เอกสาร Use Case, Sequence, ER Diagram และ PostgreSQL DDL
-└── src/
-    ├── main.jsx                      # จุดเริ่มต้นการทำงานของ React
-    ├── index.css                     # Tailwind CSS และสไตล์สำหรับการพิมพ์กระดาษ A4
-    ├── App.jsx                       # Global State และ Business Logic หลักของระบบ
-    ├── data/
-    │   └── mockData.js               # ข้อมูลจำลองเริ่มต้น (สินค้า, ลูกค้า, เอกสาร, ประวัติสต็อก, ผู้ใช้)
-    ├── utils/
-    │   └── helpers.jsx               # ฟังก์ชันคำนวณ VAT, แปลงบาทไทย, Export CSV, PaginationBar และ RBAC
-    ├── components/
-    │   └── layout/
-    │       ├── Sidebar.jsx           # แถบเมนูด้านซ้ายตามสิทธิ์ผู้ใช้งาน (RBAC)
-    │       └── Header.jsx            # ช่องค้นหา, กระดิ่งแจ้งเตือนสต็อกต่ำ และปุ่มสลับผู้ใช้งาน
-    └── views/
-        ├── DashboardView.jsx         # หน้าแดชบอร์ดผู้บริหารและกราฟเปรียบเทียบยอดขาย
-        ├── SalesView.jsx             # หน้าจัดการเอกสารธุรกิจ 4 ขั้นตอน, ระบบ Void และพิมพ์ A4
-        ├── CustomersView.jsx         # หน้าจัดการฐานข้อมูลลูกค้าและเงื่อนไข VAT 3 รูปแบบ
-        ├── WarehouseView.jsx         # หน้าคลังสินค้า, รับเข้า, แก้ไขสต็อก, เคลม และประวัติเช็คสต็อก
-        ├── ReportsView.jsx           # หน้าศูนย์ออกรายงานธุรกิจ 6 หมวดหมู่ พร้อมปุ่ม Export Excel
-        └── AdminView.jsx             # หน้าจัดการบัญชีผู้ใช้งานและสิทธิ์ระบบ
+└── README.md                         # เอกสารอธิบายภาพรวมโปรเจกต์
 ```
 
 ---
 
-## 🚀 วิธีการติดตั้งและรันโปรเจกต์ (Getting Started)
+## 🚀 วิธีการติดตั้งและรันโปรเจกต์ต้นแบบ (Running Mockup)
 
-1. **ติดตั้งแพ็กเกจทั้งหมด (Install Dependencies):**
+1. **เข้าไปยังโฟลเดอร์ `Mockup` และติดตั้งแพ็กเกจ:**
    ```bash
+   cd Mockup
    npm install
    ```
 
-2. **รันเซิร์ฟเวอร์สำหรับพัฒนา (Start Development Server):**
+2. **รันเซิร์ฟเวอร์สำหรับทดสอบต้นแบบ (Start Development Server):**
    ```bash
    npm run dev
    ```
