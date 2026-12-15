@@ -8,6 +8,7 @@ import {
   RotateCcw,
   BarChart3,
   Calendar,
+  Target,
 } from 'lucide-react';
 import { salesData } from '../data/mockData';
 import {
@@ -19,12 +20,16 @@ import {
   getVatConditionStyle,
   PaginationBar,
 } from '../utils/helpers';
+import TargetSettingsModal from '../components/TargetSettingsModal';
 
 export default function ReportsView({
   documents,
   inventory,
   customers,
   stockLogs,
+  activeUser,
+  monthlyTargets,
+  onSaveMonthlyTargets,
 }) {
   const [activeReport, setActiveReport] = useState('yoy_compare');
 
@@ -37,10 +42,35 @@ export default function ReportsView({
   const [dateFilter, setDateFilter] = useState('ALL'); // 'ALL' หรือวันที่ เช่น '14 พ.ย. 2026'
 
   // ตัวกรองเฉพาะของแต่ละรายงาน
+  const [reportMainYear, setReportMainYear] = useState('2026');
+  const [reportCompareYear, setReportCompareYear] = useState('2025');
   const [compareBasis, setCompareBasis] = useState('yoy');
+  const [targetModalOpen, setTargetModalOpen] = useState(false);
   const [vatFilter, setVatFilter] = useState('ALL');
   const [stockFilter, setStockFilter] = useState('ALL');
   const [logFilter, setLogFilter] = useState('ALL');
+
+  const canManageTargets =
+    !activeUser || activeUser.role === 'Executive' || activeUser.role === 'Admin';
+
+  const handleMainYearChange = (newMainYr) => {
+    setReportMainYear(newMainYr);
+    if (newMainYr === reportCompareYear) {
+      setReportCompareYear(newMainYr === '2026' ? '2025' : newMainYr === '2025' ? '2024' : '2025');
+    }
+  };
+
+  const getSalesByYear = (row, yr) => {
+    if (!row) return 0;
+    if (yr === '2026') return row.y2026;
+    if (yr === '2025') return row.y2025;
+    if (yr === '2024') return row.y2024;
+    return row.y2026;
+  };
+
+  const getTargetVal = (monthName, yr) => {
+    return monthlyTargets?.targetsByYear?.[yr]?.[monthName] ?? 100000;
+  };
 
   const reportTabs = [
     { id: 'yoy_compare', label: 'เปรียบเทียบยอดขาย', icon: BarChart3 },
@@ -52,7 +82,22 @@ export default function ReportsView({
   ];
 
   // รวบรวมรายการเดือนและวันที่ที่มีในระบบเพื่อใช้ใน Dropdown กรองข้อมูล
-  const availableMonths = ['ALL', 'พ.ย. 2026', 'ต.ค. 2026', 'ก.ย. 2026'];
+  const availableMonths =
+    activeReport === 'yoy_compare'
+      ? ['ALL', ...salesData.map((m) => m.name)]
+      : [
+          'ALL',
+          ...Array.from(
+            new Set([
+              'พ.ย. 2026',
+              'ต.ค. 2026',
+              'ก.ย. 2026',
+              ...documents
+                .map((d) => (d.date ? d.date.split(' ').slice(1).join(' ') : ''))
+                .filter(Boolean),
+            ])
+          ),
+        ];
   const allDatesSet = new Set([
     ...documents.map((d) => d.date),
     ...stockLogs.map((l) => l.date),
@@ -68,28 +113,35 @@ export default function ReportsView({
   };
 
   // ============================================================================
-  // 1. ข้อมูลรายงานเปรียบเทียบยอดขาย
+  // 1. ข้อมูลรายงานเปรียบเทียบยอดขาย (เลือกปีตั้งต้น และเลือกปีที่จะเปรียบเทียบได้อิสระ)
   // ============================================================================
   const basisLabelMap = {
-    yoy: 'เดือนเดียวกันปีที่แล้ว (2025)',
-    mom: 'เดือนก่อนหน้า (MoM)',
-    target: 'เป้าหมายยอดขาย (Target)',
+    yoy: `เดือนเดียวกันปี ${reportCompareYear}`,
+    mom: `เดือนก่อนหน้า (ปี ${reportMainYear})`,
+    target: `เป้าหมายยอดขายปี ${reportMainYear}`,
   };
 
   const yoyReportRows = salesData
     .map((m, idx) => {
-      const prevMonthVal = idx > 0 ? salesData[idx - 1].ยอดขายปีนี้ : m.ปีที่แล้ว;
+      const mainYearVal = getSalesByYear(m, reportMainYear);
+      const fallbackPrevYear = reportMainYear === '2026' ? '2025' : '2024';
+      const prevMonthVal =
+        idx > 0
+          ? getSalesByYear(salesData[idx - 1], reportMainYear)
+          : getSalesByYear(m, fallbackPrevYear);
+
       const compareVal =
         compareBasis === 'yoy'
-          ? m.ปีที่แล้ว
+          ? getSalesByYear(m, reportCompareYear)
           : compareBasis === 'mom'
           ? prevMonthVal
-          : m.เป้าหมาย;
-      const diffAmount = m.ยอดขายปีนี้ - compareVal;
+          : getTargetVal(m.name, reportMainYear);
+
+      const diffAmount = mainYearVal - compareVal;
       const growthPct = ((diffAmount / (compareVal || 1)) * 100).toFixed(1);
       return {
         month: m.name,
-        thisYear: m.ยอดขายปีนี้,
+        thisYear: mainYearVal,
         compareVal,
         diffAmount,
         growthPct: Number(growthPct),
@@ -218,8 +270,8 @@ export default function ReportsView({
     if (activeReport === 'yoy_compare') {
       const headers = [
         'เดือน',
-        `ยอดเปรียบเทียบ: ${basisLabelMap[compareBasis]} (บาท)`,
-        'ยอดขายจริงปีนี้ 2026 (บาท)',
+        `ฐานเปรียบเทียบ: ${basisLabelMap[compareBasis]} (บาท)`,
+        `ยอดขายจริงปี ${reportMainYear} (บาท)`,
         'ผลต่าง เพิ่ม/ลด (บาท)',
         'อัตราการเปลี่ยนแปลง (%)',
       ];
@@ -237,7 +289,11 @@ export default function ReportsView({
         totalDiffYoY >= 0 ? `+${totalDiffYoY}` : totalDiffYoY,
         `${totalGrowthPctYoY >= 0 ? '+' : ''}${totalGrowthPctYoY}%`,
       ]);
-      exportToExcelCSV(`1_รายงานเปรียบเทียบยอดขาย_${compareBasis}`, headers, rows);
+      exportToExcelCSV(
+        `1_รายงานเปรียบเทียบยอดขาย_ปี${reportMainYear}_${compareBasis}`,
+        headers,
+        rows
+      );
     } else if (activeReport === 'sales_vat') {
       const headers = [
         'เลขที่เอกสาร',
@@ -430,6 +486,8 @@ export default function ReportsView({
                 key={tab.id}
                 onClick={() => {
                   setActiveReport(tab.id);
+                  setMonthFilter('ALL');
+                  setDateFilter('ALL');
                   setCurrentPage(1);
                 }}
                 className={`flex items-center gap-2 pb-3.5 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
@@ -450,24 +508,72 @@ export default function ReportsView({
           {/* ฝั่งซ้าย: ตัวกรองย่อยตามประเภทรายงานที่เปิดอยู่ */}
           <div className="flex items-center gap-2 flex-wrap">
             {activeReport === 'yoy_compare' && (
-              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
-                {[
-                  { id: 'yoy', label: 'เทียบเดือนเดียวกันปีที่แล้ว' },
-                  { id: 'mom', label: 'เทียบเดือนก่อนหน้า' },
-                  { id: 'target', label: 'เทียบเป้าหมาย' },
-                ].map((b) => (
-                  <button
-                    key={b.id}
-                    onClick={() => setCompareBasis(b.id)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                      compareBasis === b.id
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-50'
-                    }`}
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* เลือกปีหลักที่ต้องการดู */}
+                <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-slate-200">
+                  <span className="text-xs font-bold text-slate-500">ดูยอดขาย:</span>
+                  <select
+                    value={reportMainYear}
+                    onChange={(e) => handleMainYearChange(e.target.value)}
+                    className="bg-transparent text-xs font-extrabold text-indigo-700 focus:outline-none cursor-pointer"
                   >
-                    {b.label}
+                    <option value="2026">ปี 2026</option>
+                    <option value="2025">ปี 2025</option>
+                    <option value="2024">ปี 2024</option>
+                  </select>
+                </div>
+
+                {/* เลือกรูปแบบการเปรียบเทียบ */}
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
+                  {[
+                    { id: 'yoy', label: 'เทียบข้ามปี' },
+                    { id: 'mom', label: 'เทียบเดือนก่อนหน้า' },
+                    { id: 'target', label: 'เทียบเป้าหมาย' },
+                  ].map((b) => (
+                    <button
+                      key={b.id}
+                      onClick={() => setCompareBasis(b.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                        compareBasis === b.id
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* หากเลือกเทียบข้ามปี ให้เลือกปีที่จะนำมาเปรียบเทียบได้อิสระ */}
+                {compareBasis === 'yoy' && (
+                  <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-indigo-200">
+                    <span className="text-xs font-bold text-slate-500">เทียบกับ:</span>
+                    <select
+                      value={reportCompareYear}
+                      onChange={(e) => setReportCompareYear(e.target.value)}
+                      className="bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none cursor-pointer"
+                    >
+                      {['2026', '2025', '2024']
+                        .filter((yr) => yr !== reportMainYear)
+                        .map((yr) => (
+                          <option key={yr} value={yr}>
+                            ปี {yr}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* ปุ่มตั้งค่าเป้าหมายยอดขายรายเดือน (สำหรับผู้บริหาร/แอดมิน) */}
+                {canManageTargets && (
+                  <button
+                    type="button"
+                    onClick={() => setTargetModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold hover:bg-indigo-100 transition-colors"
+                  >
+                    <Target className="w-3.5 h-3.5" /> ตั้งค่าเป้าหมาย
                   </button>
-                ))}
+                )}
               </div>
             )}
 
@@ -603,6 +709,18 @@ export default function ReportsView({
         );
         return (
           <div className="space-y-4">
+            {/* แถบแสดงที่มาของเป้าหมายอย่างชัดเจนเมื่อเลือกโหมด เทียบเป้าหมาย */}
+            {compareBasis === 'target' && monthlyTargets && (
+              <div className="px-4 py-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-indigo-900">
+                <span>
+                  <b>ที่มาของเป้าหมายปี {reportMainYear}:</b> {monthlyTargets.note}
+                </span>
+                <span className="text-[11px] text-indigo-700 font-semibold shrink-0">
+                  กำหนดโดย: {monthlyTargets.updatedBy} • อัปเดต: {monthlyTargets.updatedAt}
+                </span>
+              </div>
+            )}
+
             {/* การ์ดสรุปผลรวมด้านบนตาราง (แทนการวางไว้แถวล่างสุดของตาราง) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
@@ -615,7 +733,7 @@ export default function ReportsView({
               </div>
               <div className="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-sm">
                 <span className="text-xs font-semibold text-indigo-600 block">
-                  รวมยอดขายจริงปีนี้ (2026)
+                  รวมยอดขายจริงปี {reportMainYear}
                 </span>
                 <span className="text-xl font-black text-indigo-700 mt-1 block">
                   ฿{formatCurrency(totalThisYearYoY)}
@@ -648,7 +766,9 @@ export default function ReportsView({
                       <th className="p-4 font-semibold text-right">
                         {basisLabelMap[compareBasis]}
                       </th>
-                      <th className="p-4 font-semibold text-right">ยอดขายจริงปีนี้ (2026)</th>
+                      <th className="p-4 font-semibold text-right">
+                        ยอดขายจริงปี {reportMainYear}
+                      </th>
                       <th className="p-4 font-semibold text-right">ผลต่าง (เพิ่ม / ลด)</th>
                       <th className="p-4 font-semibold text-center">% เปลี่ยนแปลง</th>
                     </tr>
@@ -1147,6 +1267,14 @@ export default function ReportsView({
           </div>
         );
       })()}
+
+      <TargetSettingsModal
+        isOpen={targetModalOpen}
+        onClose={() => setTargetModalOpen(false)}
+        initialYear={reportMainYear}
+        monthlyTargets={monthlyTargets}
+        onSaveTargets={onSaveMonthlyTargets}
+      />
     </div>
   );
 }

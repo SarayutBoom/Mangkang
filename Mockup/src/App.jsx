@@ -14,6 +14,7 @@ import {
   initialDocumentData,
   initialStockLogs,
   initialUserData,
+  initialMonthlyTargets,
 } from './data/mockData';
 import { roleAccessMap } from './utils/helpers';
 
@@ -26,6 +27,7 @@ export default function App() {
   const [customers, setCustomers] = useState(initialCustomerData);
   const [documents, setDocuments] = useState(initialDocumentData);
   const [stockLogs, setStockLogs] = useState(initialStockLogs);
+  const [monthlyTargets, setMonthlyTargets] = useState(initialMonthlyTargets);
   const [searchQuery, setSearchQuery] = useState('');
 
   const [toast, setToast] = useState(null);
@@ -74,11 +76,13 @@ export default function App() {
         })
       );
 
+      const docDateStr = createdDoc.date || '15 พ.ย. 2026';
+      const docMonthStr = docDateStr.split(' ').slice(1).join(' ') || 'พ.ย. 2026';
       const newLogs = newDocPayload.items.map((item, i) => ({
         id: `LOG-${Date.now()}-${i}`,
-        date: '15 พ.ย. 2026',
+        date: docDateStr,
         time: '15:50',
-        month: 'พ.ย. 2026',
+        month: docMonthStr,
         type: 'ตัดสต็อกขาย',
         sku: item.sku,
         productName: item.name,
@@ -97,8 +101,14 @@ export default function App() {
     );
   };
 
-  const handleAdvanceDocumentStep = (sourceDoc, targetTypeCode, flowConditionInput) => {
+  const handleAdvanceDocumentStep = (
+    sourceDoc,
+    targetTypeCode,
+    flowConditionInput,
+    customDateStr
+  ) => {
     const flowCond = flowConditionInput || sourceDoc.flowCondition || 'pay_first';
+    const nextDate = customDateStr || '15 พ.ย. 2026';
 
     // 1. จาก ใบเสนอราคา (QT) -> ไป ใบแจ้งหนี้ (INV): จุดตัดสต็อกทันที! พร้อมระบุเงื่อนไขว่า รับเงินก่อนส่งของ (pay_first) หรือ ส่งของก่อนรับเงิน (ship_first)
     if (targetTypeCode === 'INV') {
@@ -120,6 +130,7 @@ export default function App() {
         docTypeCode: 'INV',
         refDocId: sourceDoc.id,
         type: 'ใบแจ้งหนี้',
+        date: nextDate,
         customerId: sourceDoc.customerId,
         customer: sourceDoc.customer,
         taxId: sourceDoc.taxId,
@@ -150,6 +161,7 @@ export default function App() {
         docTypeCode: 'RE',
         refDocId: sourceDoc.id,
         type: 'ใบเสร็จรับเงิน',
+        date: nextDate,
         customerId: sourceDoc.customerId,
         customer: sourceDoc.customer,
         taxId: sourceDoc.taxId,
@@ -179,6 +191,7 @@ export default function App() {
         docTypeCode: 'DO',
         refDocId: sourceDoc.id,
         type: 'ใบส่งของ',
+        date: nextDate,
         customerId: sourceDoc.customerId,
         customer: sourceDoc.customer,
         taxId: sourceDoc.taxId,
@@ -463,6 +476,24 @@ export default function App() {
     );
   };
 
+  // บันทึกเป้าหมายยอดขายรายเดือนที่ผู้บริหารหรือผู้ดูแลระบบกำหนด
+  const handleSaveMonthlyTargets = (year, updatedYearMap, noteText) => {
+    setMonthlyTargets((prev) => ({
+      ...prev,
+      updatedBy: `${activeUser.name} (${activeUser.roleLabel})`,
+      updatedAt: '15 พ.ย. 2026',
+      note: noteText || prev.note,
+      targetsByYear: {
+        ...prev.targetsByYear,
+        [year]: updatedYearMap,
+      },
+    }));
+    showToast(
+      `บันทึกเป้าหมายยอดขายปี ${year} สำเร็จ`,
+      `กำหนดโดย ${activeUser.name}`
+    );
+  };
+
   return (
     <div className="print-unlock flex h-screen bg-slate-50 font-sans overflow-hidden">
       <Sidebar
@@ -508,6 +539,9 @@ export default function App() {
                 inventory={inventory}
                 documents={documents}
                 stockLogs={stockLogs}
+                activeUser={activeUser}
+                monthlyTargets={monthlyTargets}
+                onSaveMonthlyTargets={handleSaveMonthlyTargets}
                 setCurrentView={setCurrentView}
               />
             )}
@@ -517,6 +551,9 @@ export default function App() {
                 inventory={inventory}
                 customers={customers}
                 stockLogs={stockLogs}
+                activeUser={activeUser}
+                monthlyTargets={monthlyTargets}
+                onSaveMonthlyTargets={handleSaveMonthlyTargets}
               />
             )}
             {currentView === 'sales' && (

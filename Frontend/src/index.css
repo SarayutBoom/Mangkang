@@ -1,0 +1,109 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* ============================================================================
+   A4 Multi-Page Print Stylesheet (พิมพ์ครั้งเดียวออกครบทุกหน้า A4 ต่อเนื่องกัน)
+   ============================================================================ */
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  /* ปลดล็อก h-screen และ overflow-hidden ของทุกกล่อง เพื่อให้ Browser พิมพ์ออกทุกหน้าในครั้งเดียว */
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    position: static !important;
+    display: block !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* ซ่อนหน้าเว็บหลักทั้งหมดด้วย display: none (ดีกว่า visibility: hidden ซึ่งทำให้หน้าตัดขาด) */
+  .no-print,
+  aside,
+  header {
+    display: none !important;
+  }
+
+  /* ปลดล็อก Layout หลักและ Modal Overlay ไม่ให้เป็น fixed/overflow-hidden ตอนสั่งพิมพ์ */
+  .print-unlock,
+  #a4-modal-backdrop {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* ซ่อนเนื้อหาอื่นในหน้า SalesView ยกเว้น Modal พิมพ์เอกสาร */
+  .sales-main-content {
+    display: none !important;
+  }
+
+  #a4-print-wrapper {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .a4-page-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 274mm !important;
+    min-height: 274mm !important;
+    margin: 0 !important;
+    padding: 6mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .a4-page-sheet:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+}

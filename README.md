@@ -41,7 +41,7 @@
 - **Styling:** Tailwind CSS 3 (Modern Minimalist UI + `@media print` สำหรับเอกสาร A4)
 - **Data Visualization:** Recharts
 - **Icons:** Lucide React
-- **Database Design:** PostgreSQL (ดูรายละเอียด ER Diagram, Use Case และ Sequence Diagram ได้ในไฟล์ [`Mangkang_Diagrams_For_Gemini.md`](./Mangkang_Diagrams_For_Gemini.md))
+- **Backend & Database:** Python FastAPI + SQLModel + PostgreSQL 17 (`psycopg[binary]`) พร้อม Nginx Reverse Proxy บน Docker Compose
 
 ---
 
@@ -51,8 +51,8 @@
 
 ```text
 Mangkang/
-├── Frontend/                         # ส่วนหน้าเว็บใช้งานจริง (กำลังพัฒนาเชื่อมต่อ API)
-├── Backend/                          # ส่วนเซิร์ฟเวอร์ API และเชื่อมต่อฐานข้อมูล PostgreSQL
+├── Frontend/                         # ส่วนหน้าเว็บใช้งานจริง (React 18 + Vite + Tailwind เชื่อมต่อ API ครบทั้ง 7 หน้า)
+├── Backend/                          # ส่วนเซิร์ฟเวอร์ FastAPI + SQLModel + PostgreSQL 17 / SQLite Fallback
 ├── Mockup/                           # ต้นแบบ Interactive Prototype (React + Vite + Mock Data)
 │   ├── index.html                    # หน้าหลักและลิงก์ฟอนต์ Inter & Noto Sans Thai
 │   ├── package.json                  # รายการ Dependencies และ Scripts ของตัว Mockup
@@ -75,9 +75,46 @@ Mangkang/
 │           ├── WarehouseView.jsx     # หน้าคลังสินค้า, รับเข้า, แก้ไขสต็อก, เคลม และประวัติเช็คสต็อก
 │           ├── ReportsView.jsx       # หน้าศูนย์ออกรายงานธุรกิจ 6 หมวดหมู่ พร้อมปุ่ม Export Excel
 │           └── AdminView.jsx         # หน้าจัดการบัญชีผู้ใช้งานและสิทธิ์ระบบ
-├── Mangkang_Diagrams_For_Gemini.md   # เอกสาร Use Case, Sequence, ER Diagram และ PostgreSQL DDL
-└── README.md                         # เอกสารอธิบายภาพรวมโปรเจกต์
+├── เอกสารอธิบายการดึงข้อมูลและวิธีคำนวณทุกหน้า_Mangkang_Flow.docx  # คู่มืออธิบายที่มาของข้อมูลและสูตรคำนวณทุกหน้า
+└── README.md                         # เอกสารอธิบายภาพรวมโปรเจกต์และการรัน Docker Compose
 ```
+
+---
+
+## 🐳 วิธีการ Deploy ระบบจริงด้วย Docker Compose (PostgreSQL 17 + FastAPI + React + Nginx Reverse Proxy)
+
+โครงสร้าง Docker ประกอบด้วย 4 Containers ทำงานร่วมกันผ่านพอร์ตหลัก **`http://localhost:9000`**:
+- **`app-db`** (`postgres:17-alpine`) — ฐานข้อมูล PostgreSQL 17 (เก็บข้อมูลถาวรใน `./pgdata`)
+- **`app-backend`** (`astral/uv:python3.14-alpine`) — FastAPI + SQLModel + `psycopg[binary]` (พอร์ต `8000`)
+- **`app-frontend`** (`node:20-alpine` ➔ `nginx:alpine`) — Build และเสิร์ฟหน้าเว็บ React อัตโนมัติ (พอร์ต `3000:80`)
+- **`reverse_proxy`** (`nginx:alpine`) — Nginx Reverse Proxy พอร์ต **`9000:9000`** (`/` ➔ Frontend, `/api` ➔ Backend)
+
+### ขั้นตอนการรันบนเครื่องที่มี Docker Desktop
+1. **Clone โปรเจกต์จาก GitHub และสร้างไฟล์ `.env`:**
+   ```bash
+   git clone https://github.com/SarayutBoom/Mangkang.git
+   cd Mangkang
+   cp .env.example .env
+   ```
+   *(บน Windows PowerShell สามารถใช้ `copy .env.example .env` — หรือข้ามได้เนื่องจาก `docker-compose.yml` มีค่าเริ่มต้นเตรียมไว้ให้แล้ว)*
+
+2. **สั่ง Build และ Run Containers ทั้งหมด:**
+   ```bash
+   docker compose build --no-cache
+   docker compose up
+   ```
+
+3. **เปิดใช้งานบนเบราว์เซอร์:**
+   - หน้าเว็บใช้งานจริง (ผ่าน Reverse Proxy): **`http://localhost:9000`**
+   - เอกสาร API (Swagger UI): **`http://localhost:8000/docs`**
+
+### 🔐 บัญชีผู้ใช้งานเริ่มต้นสำหรับทดสอบระบบ (รหัสผ่านทุกบัญชี: `123456`)
+| ตำแหน่ง (Role) | อีเมล (Email) | รหัสผ่าน | สิทธิ์การใช้งานหลัก |
+| :--- | :--- | :--- | :--- |
+| **ผู้ดูแลระบบ (`Admin`)** | `boom@mangkang.com` | `123456` | เข้าถึงทุกเมนู และจัดการบัญชีผู้ใช้งานระบบ |
+| **ผู้บริหาร (`Executive`)** | `thanawat@mangkang.com` | `123456` | แดชบอร์ด, รายงาน 6 หมวด, ตั้งเป้าหมายยอดขาย (Read-Only หน้าเอกสาร/คลัง) |
+| **ฝ่ายขาย (`Sales`)** | `non@mangkang.com` | `123456` | ข้อมูลลูกค้า, ออกใบเสนอราคา (`QT`), ใบแจ้งหนี้ (`INV`), ใบเสร็จ (`RE`), ยกเลิกบิล (`Void`) |
+| **ฝ่ายคลังสินค้า (`Warehouse`)** | `narong@mangkang.com` | `123456` | คลังสินค้า, รับของเข้า, แก้ไขสต็อก, เคลม และอนุมัติใบส่งของ (`DO`) |
 
 ---
 

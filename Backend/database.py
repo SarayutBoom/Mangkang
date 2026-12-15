@@ -1,5 +1,14 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
+import os
+from pathlib import Path
+import time
+from urllib.parse import quote_plus
 from sqlmodel import Field, Session, SQLModel, create_engine
+
+
+def get_utc_now() -> datetime:
+    """คืนค่าวัน-เวลาปัจจุบันพร้อม Timezone UTC (ตามมาตรฐาน SQLModel 0.0.50+)"""
+    return datetime.now(timezone.utc)
 
 # ==============================================================================
 # ส่วนที่ 1: โมเดลตารางฐานข้อมูลทั้ง 6 ตาราง (SQLModel Models)
@@ -17,7 +26,7 @@ class User(SQLModel, table=True):
     password_hash: str = Field(max_length=255)
     role: str = Field(max_length=20, index=True)  # Admin | Executive | Sales | Warehouse
     status: str = Field(default="ACTIVE", max_length=20)  # ACTIVE | SUSPENDED
-    created_at: datetime = Field(default_factory=datetime.now)
+    created_at: datetime = Field(default_factory=get_utc_now)
 
 
 # 2. ตารางข้อมูลลูกค้า (customers) - เก็บโปรไฟล์และเงื่อนไขภาษี 3 รูปแบบ
@@ -33,7 +42,7 @@ class Customer(SQLModel, table=True):
     phone: str = Field(max_length=30)
     address: str | None = Field(default=None)
     credit_term_days: int = Field(default=30)
-    created_at: datetime = Field(default_factory=datetime.now)
+    created_at: datetime = Field(default_factory=get_utc_now)
 
 
 # 3. ตารางคลังสินค้าเครื่องเขียน (products)
@@ -48,7 +57,7 @@ class Product(SQLModel, table=True):
     stock_qty: int = Field(default=0, ge=0)  # จำนวนคงเหลือปัจจุบัน
     min_reorder_qty: int = Field(default=10, ge=0)  # จุดสั่งซื้อขั้นต่ำ (Min Reorder Point)
     damaged_qty: int = Field(default=0, ge=0)  # จำนวนของเสียเคลมสะสม
-    updated_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=get_utc_now)
 
 
 # 4. ตารางหัวเอกสารธุรกิจ 4 ขั้นตอน (documents)
@@ -85,7 +94,7 @@ class Document(SQLModel, table=True):
     # Foreign Key เชื่อมไปยังผู้ใช้งานที่สร้างเอกสารในตาราง users
     created_by: str = Field(max_length=20, foreign_key="users.user_id")
     issue_date: date = Field(default_factory=date.today)
-    created_at: datetime = Field(default_factory=datetime.now)
+    created_at: datetime = Field(default_factory=get_utc_now)
 
 
 # 5. ตารางรายการสินค้าย่อยในเอกสาร (document_items)
@@ -120,29 +129,56 @@ class StockMovement(SQLModel, table=True):
     checker_name: str = Field(max_length=100)  # ชื่อผู้ตรวจเช็คสต็อก
     performed_by: str = Field(max_length=20, foreign_key="users.user_id")
     note: str  # เหตุผล / รายละเอียดการตรวจสอบ (บังคับระบุ)
-    created_at: datetime = Field(default_factory=datetime.now)
+    created_at: datetime = Field(default_factory=get_utc_now)
 
 
 # ==============================================================================
-# ส่วนที่ 2: การสร้างตัวเชื่อมต่อฐานข้อมูล (Database Engine & Tables)
-# รูปแบบเดียวกับ SQLModel Official Tutorial
+# ส่วนที่ 2: การสร้างตัวเชื่อมต่อฐานข้อมูล (รองรับทั้ง PostgreSQL 17 บน Docker และ SQLite Local)
 # ==============================================================================
+DB_HOST = os.getenv("DB_HOST", "").strip()
+DB_PORT = os.getenv("DB_PORT", "5432").strip()
+DB_NAME = os.getenv("DB_NAME", "").strip()
+DB_USER = os.getenv("DB_USER", "").strip()
+DB_PASSWORD = os.getenv("DB_PASSWORD", "").strip()
+DATABASE_URL_ENV = os.getenv("DATABASE_URL", "").strip()
 
-sqlite_file_name = "database.db"
-sqlite_url = f"sqlite:///{sqlite_file_name}"
+if DATABASE_URL_ENV:
+    database_url = DATABASE_URL_ENV
+    engine = create_engine(database_url, echo=False, pool_pre_ping=True)
+elif DB_HOST and DB_NAME and DB_USER:
+    # เชื่อมต่อ PostgreSQL 17 ผ่านไดรเวอร์ psycopg (v3) เมื่อรันบน Docker Compose
+    encoded_user = quote_plus(DB_USER)
+    encoded_pass = quote_plus(DB_PASSWORD)
+    database_url = (
+        f"postgresql+psycopg://{encoded_user}:{encoded_pass}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+    )
+    engine = create_engine(database_url, echo=False, pool_pre_ping=True)
+else:
+    # โหมดพัฒนาบนเครื่องทั่วไป (Fallback เป็น SQLite อัตโนมัติเมื่อไม่ได้ตั้งค่า DB_HOST)
+    sqlite_file_name = "database.db"
+    sqlite_file_path = Path(__file__).resolve().parent / sqlite_file_name
+    database_url = f"sqlite:///{sqlite_file_path}"
+    connect_args = {"check_same_thread": False}
+    engine = create_engine(database_url, echo=False, connect_args=connect_args)
 
-# หมายเหตุ: ในอนาคตเมื่อต้องการเปลี่ยนไปใช้ PostgreSQL จริง
-# เพียงแค่เปลี่ยน URL ด้านบนเป็นรูปแบบ:
-# postgres_url = "postgresql://username:password@localhost:5432/mangkang_db"
-# แล้วส่ง postgres_url เข้าไปใน create_engine(postgres_url, echo=True) ได้ทันทีโดยไม่ต้องแก้คลาสตารางเลย!
 
-connect_args = {"check_same_thread": False}
-engine = create_engine(sqlite_url, echo=True, connect_args=connect_args)
-
-
-def create_db_and_tables():
-    """คำสั่งสร้างไฟล์ database.db และตารางทั้งหมดที่สืบทอดจาก SQLModel (table=True)"""
-    SQLModel.metadata.create_all(engine)
+def create_db_and_tables(max_retries: int = 15, retry_delay: float = 2.0):
+    """สร้างตารางทั้ง 6 ตาราง พร้อมระบบ Retry รอให้ PostgreSQL Container พร้อมรับการเชื่อมต่อ"""
+    last_err = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            SQLModel.metadata.create_all(engine)
+            return
+        except Exception as err:
+            last_err = err
+            if attempt == max_retries:
+                raise
+            print(
+                f"[Database] รอฐานข้อมูลพร้อมใช้งาน (ครั้งที่ {attempt}/{max_retries}): {err}"
+            )
+            time.sleep(retry_delay)
+    if last_err:
+        raise last_err
 
 
 def get_session():
@@ -151,7 +187,7 @@ def get_session():
         yield session
 
 
-# หากรันไฟล์นี้โดยตรง (python database.py) จะทำการสร้างไฟล์ database.db และตารางทั้ง 6 ทันที
+# หากรันไฟล์นี้โดยตรง (python database.py) จะทำการสร้างตารางทั้ง 6 ทันที
 if __name__ == "__main__":
     create_db_and_tables()
-    print("สร้างไฟล์ database.db และตารางทั้ง 6 ตารางเรียบร้อยแล้ว!")
+    print("สร้างตารางฐานข้อมูลทั้ง 6 ตารางเรียบร้อยแล้ว!")

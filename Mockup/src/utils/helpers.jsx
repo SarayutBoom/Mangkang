@@ -71,6 +71,31 @@ export const getInventoryStatus = (stock, min) => {
   return 'ปกติ';
 };
 
+const THAI_SHORT_MONTHS = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+];
+
+// แปลงวันที่ ISO (YYYY-MM-DD จาก <input type="date">) เป็นรูปแบบแสดงผล เช่น "15 พ.ย. 2026"
+export const formatIsoToThaiShortDate = (isoDateStr) => {
+  if (!isoDateStr || !isoDateStr.includes('-')) return '15 พ.ย. 2026';
+  const [yr, mo, dy] = isoDateStr.split('-');
+  const mIdx = parseInt(mo, 10) - 1;
+  const dNum = parseInt(dy, 10);
+  if (isNaN(mIdx) || mIdx < 0 || mIdx > 11 || isNaN(dNum)) return '15 พ.ย. 2026';
+  return `${dNum} ${THAI_SHORT_MONTHS[mIdx]} ${yr}`;
+};
+
 export const formatCurrency = (num) => {
   const value = Number(num) || 0;
   return new Intl.NumberFormat('th-TH', {
@@ -130,18 +155,19 @@ export const getVatConditionStyle = (vatCondition) => {
 };
 
 export const calculateVatBreakdown = (rawTotal, vatCondition) => {
-  const total = Number(rawTotal) || 0;
+  const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  const total = round2(Number(rawTotal) || 0);
   if (vatCondition === 'vat_in') {
-    const subtotal = total / 1.07;
-    const vatAmount = total - subtotal;
+    const subtotal = round2(total / 1.07);
+    const vatAmount = round2(total - subtotal);
     return { subtotal, vatAmount, grandTotal: total };
   }
   if (vatCondition === 'no_vat') {
     return { subtotal: total, vatAmount: 0, grandTotal: total };
   }
   // Default: vat_out (VAT นอก 7%)
-  const vatAmount = total * 0.07;
-  return { subtotal: total, vatAmount, grandTotal: total + vatAmount };
+  const vatAmount = round2(total * 0.07);
+  return { subtotal: total, vatAmount, grandTotal: round2(total + vatAmount) };
 };
 
 // แปลงตัวเลขจำนวนเงินเป็นคำอ่านภาษาไทย (บาทถ้วน / สตางค์) สำหรับเอกสารใบกำกับ/ใบเสนอราคา A4

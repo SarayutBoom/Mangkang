@@ -22,14 +22,19 @@ import {
   BarChart3,
   ListFilter,
   Eye,
+  Target,
 } from 'lucide-react';
 import { salesData, stockMovementSeries } from '../data/mockData';
 import { formatCurrency, getInventoryStatus } from '../utils/helpers';
+import TargetSettingsModal from '../components/TargetSettingsModal';
 
 export default function DashboardView({
   inventory,
   documents,
   stockLogs,
+  activeUser,
+  monthlyTargets,
+  onSaveMonthlyTargets,
   setCurrentView,
 }) {
   // 1. เลือกปีของ "ยอดขายสะสมประจำปี" บนการ์ดใบที่ 1 ('2026' | '2025' | '2024')
@@ -49,6 +54,14 @@ export default function DashboardView({
 
   // 5. รูปแบบการแสดงผลรายเดือนด้านล่าง ('chart' = กราฟเปรียบเทียบขึ้นมาก่อน)
   const [displayStyle, setDisplayStyle] = useState('chart');
+  const [targetModalOpen, setTargetModalOpen] = useState(false);
+
+  const canManageTargets =
+    !activeUser || activeUser.role === 'Executive' || activeUser.role === 'Admin';
+
+  const getTargetVal = (monthName, yr) => {
+    return monthlyTargets?.targetsByYear?.[yr]?.[monthName] ?? 100000;
+  };
 
   const getYearVal = (row, yr) => {
     if (!row) return 0;
@@ -79,8 +92,8 @@ export default function DashboardView({
     compareAmount = getYearVal(prevObj, baseYear);
     compareTitle = `เดือนก่อนหน้า (${prevObj.name} ${baseYear})`;
   } else if (compareMode === 'target') {
-    compareAmount = baseObj.เป้าหมาย;
-    compareTitle = `เป้าหมายเดือน ${baseObj.name}`;
+    compareAmount = getTargetVal(baseObj.name, baseYear);
+    compareTitle = `เป้าหมาย ${baseObj.name} ${baseYear}`;
   } else if (compareMode === 'custom') {
     const cObj = salesData[customMonthIdx] || baseObj;
     compareAmount = getYearVal(cObj, customYear);
@@ -108,7 +121,7 @@ export default function DashboardView({
       const prevObj = fullIdx > 0 ? salesData[fullIdx - 1] : item;
       compVal = getYearVal(prevObj, baseYear);
     } else if (compareMode === 'target') {
-      compVal = item.เป้าหมาย;
+      compVal = getTargetVal(item.name, baseYear);
     } else if (compareMode === 'custom') {
       compVal = getYearVal(item, customYear);
     }
@@ -307,29 +320,52 @@ export default function DashboardView({
             </p>
           </div>
 
-          {/* ปุ่มเลือกเกณฑ์เปรียบเทียบ */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl flex-wrap">
-            {[
-              { id: 'prev_year', label: 'เทียบปีก่อนหน้า' },
-              { id: 'next_year', label: 'เทียบปีถัดไป' },
-              { id: 'mom', label: 'เทียบเดือนก่อนหน้า' },
-              { id: 'target', label: 'เทียบเป้าหมาย' },
-              { id: 'custom', label: 'เลือกเดือน/ปีเทียบเอง' },
-            ].map((mode) => (
+          {/* ปุ่มเลือกเกณฑ์เปรียบเทียบ + ปุ่มตั้งค่าเป้าหมายรายเดือน */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl flex-wrap">
+              {[
+                { id: 'prev_year', label: 'เทียบปีก่อนหน้า' },
+                { id: 'next_year', label: 'เทียบปีถัดไป' },
+                { id: 'mom', label: 'เทียบเดือนก่อนหน้า' },
+                { id: 'target', label: 'เทียบเป้าหมาย' },
+                { id: 'custom', label: 'เลือกเดือน/ปีเทียบเอง' },
+              ].map((mode) => (
+                <button
+                  key={mode.id}
+                  onClick={() => setCompareMode(mode.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    compareMode === mode.id
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+
+            {canManageTargets && (
               <button
-                key={mode.id}
-                onClick={() => setCompareMode(mode.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  compareMode === mode.id
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                type="button"
+                onClick={() => setTargetModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold hover:bg-indigo-100 transition-colors"
               >
-                {mode.label}
+                <Target className="w-3.5 h-3.5" /> ตั้งค่าเป้าหมาย
               </button>
-            ))}
+            )}
           </div>
         </div>
+
+        {compareMode === 'target' && monthlyTargets && (
+          <div className="px-3.5 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-indigo-900">
+            <span>
+              <b>ที่มาของเป้าหมายปี {baseYear}:</b> {monthlyTargets.note}
+            </span>
+            <span className="text-[11px] text-indigo-700 font-semibold shrink-0">
+              กำหนดโดย: {monthlyTargets.updatedBy} ({monthlyTargets.updatedAt})
+            </span>
+          </div>
+        )}
 
         {/* 3 ช่องเปรียบเทียบชนกันตรงๆ */}
         <div className="grid grid-cols-1 md:grid-cols-11 gap-4 items-center">
@@ -702,6 +738,14 @@ export default function DashboardView({
           </div>
         </div>
       </div>
+
+      <TargetSettingsModal
+        isOpen={targetModalOpen}
+        onClose={() => setTargetModalOpen(false)}
+        initialYear={baseYear}
+        monthlyTargets={monthlyTargets}
+        onSaveTargets={onSaveMonthlyTargets}
+      />
     </div>
   );
 }

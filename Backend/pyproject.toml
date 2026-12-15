@@ -1,0 +1,10 @@
+[project]
+name = "mangkang-backend"
+version = "1.0.0"
+description = "Mangkang Flow Backend API (FastAPI + SQLModel + PostgreSQL 17)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi[standard]>=0.115.0",
+    "sqlmodel>=0.0.22",
+    "psycopg[binary]>=3.2.0",
+]

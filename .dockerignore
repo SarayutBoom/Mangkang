@@ -1,0 +1,13 @@
+.git
+.venv
+Backend/.venv
+**/__pycache__
+*.pyc
+*.db
+*.sqlite3
+pgdata
+node_modules
+**/node_modules
+Mockup
+*.docx
+*.xlsx

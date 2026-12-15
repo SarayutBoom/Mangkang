@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   formatCurrency,
+  formatIsoToThaiShortDate,
   getStatusColor,
   getStatusIcon,
   exportToExcelCSV,
@@ -50,6 +51,8 @@ export default function SalesView({
   const [docTypeCode, setDocTypeCode] = useState('QT');
   const [selectedRefDocId, setSelectedRefDocId] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState(customers[0]?.id || '');
+  // วันที่ออกเอกสาร (issue_date) ค่าเริ่มต้นเป็นวันนี้ แต่สามารถคลิกเลือกวันที่ย้อนหลังตามหน้าบิลจริงได้
+  const [issueDateInput, setIssueDateInput] = useState('2026-11-15');
   // เงื่อนไขการจัดส่งและชำระเงิน ('pay_first' = รับเงินก่อนส่งของ -> ออกใบเสร็จก่อนใบส่งของ | 'ship_first' = ส่งของก่อนรับเงิน -> ออกใบส่งของก่อนใบเสร็จ)
   const [flowCondition, setFlowCondition] = useState('pay_first');
   const [lineItems, setLineItems] = useState([
@@ -60,8 +63,11 @@ export default function SalesView({
   const [previewDoc, setPreviewDoc] = useState(null);
   const [voidTarget, setVoidTarget] = useState(null);
   const [voidReason, setVoidReason] = useState('ลูกค้าขอยกเลิกรายการ');
+  const [voidError, setVoidError] = useState('');
   const [qtToInvTarget, setQtToInvTarget] = useState(null);
   const [qtFlowCondition, setQtFlowCondition] = useState('pay_first');
+  const [qtIssueDateInput, setQtIssueDateInput] = useState('2026-11-15');
+  const [qtStockError, setQtStockError] = useState('');
 
   // แบ่งสิทธิ์การทำงานตามตำแหน่งจริง:
   // - Executive (ผู้บริหาร): ดูข้อมูลอย่างเดียว (Read-Only) ห้ามสร้าง/แก้ไข/ยกเลิก
@@ -153,6 +159,7 @@ export default function SalesView({
     setDocTypeCode(code);
     setStockError('');
     setFlowCondition('pay_first');
+    setIssueDateInput('2026-11-15');
 
     if (code === 'DO') {
       const firstRef = eligibleDocsForDO[0];
@@ -213,6 +220,8 @@ export default function SalesView({
     e.preventDefault();
     setStockError('');
 
+    const formattedIssueDate = formatIsoToThaiShortDate(issueDateInput);
+
     // กรณีสร้าง สเต็ป 3 (ใบส่งของ DO) หรือ สเต็ป 4 (ใบเสร็จรับเงิน RE) ต้องอ้างอิงจากเอกสารก่อนหน้า
     if (docTypeCode === 'DO' || docTypeCode === 'RE') {
       const refDoc = documents.find((d) => d.id === selectedRefDocId);
@@ -224,7 +233,7 @@ export default function SalesView({
         );
         return;
       }
-      onAdvanceDocumentStep(refDoc, docTypeCode);
+      onAdvanceDocumentStep(refDoc, docTypeCode, undefined, formattedIssueDate);
       setIsModalOpen(false);
       return;
     }
@@ -259,6 +268,8 @@ export default function SalesView({
       step: cfg.step,
       docTypeCode,
       type: cfg.fullTitle,
+      date: formattedIssueDate,
+      issueDateISO: issueDateInput,
       customerId: selectedCustomer.id,
       customer: selectedCustomer.name,
       taxId: selectedCustomer.taxId,
@@ -287,6 +298,19 @@ export default function SalesView({
     setIsModalOpen(false);
   };
 
+  const docMonths = [
+    'ALL',
+    ...Array.from(
+      new Set([
+        'พ.ย. 2026',
+        'ต.ค. 2026',
+        'ก.ย. 2026',
+        ...documents
+          .map((d) => (d.date ? d.date.split(' ').slice(1).join(' ') : ''))
+          .filter(Boolean),
+      ])
+    ),
+  ];
   const docDates = ['ALL', ...new Set(documents.map((d) => d.date))];
 
   const filteredDocuments = documents.filter((doc) => {
@@ -415,10 +439,11 @@ export default function SalesView({
                   }}
                   className="bg-transparent text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
                 >
-                  <option value="ALL">ทุกเดือน</option>
-                  <option value="พ.ย. 2026">พ.ย. 2026</option>
-                  <option value="ต.ค. 2026">ต.ค. 2026</option>
-                  <option value="ก.ย. 2026">ก.ย. 2026</option>
+                  {docMonths.map((m) => (
+                    <option key={m} value={m}>
+                      {m === 'ALL' ? 'ทุกเดือน' : m}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -546,6 +571,8 @@ export default function SalesView({
                                 onClick={() => {
                                   setQtToInvTarget(doc);
                                   setQtFlowCondition('pay_first');
+                                  setQtIssueDateInput('2026-11-15');
+                                  setQtStockError('');
                                 }}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-100 text-amber-800 hover:bg-amber-200"
                                 title="ฝ่ายขาย: เลือกเงื่อนไขและยืนยันออกใบแจ้งหนี้ (ตัดสต็อกทันที)"
@@ -617,7 +644,11 @@ export default function SalesView({
 
                           {!isReadOnlyExecutive && isVoidable && canVoid && (
                             <button
-                              onClick={() => setVoidTarget(doc)}
+                              onClick={() => {
+                                setVoidTarget(doc);
+                                setVoidReason('ลูกค้าขอยกเลิกรายการ');
+                                setVoidError('');
+                              }}
                               className="px-2 py-1 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50"
                             >
                               ยกเลิก
@@ -697,6 +728,21 @@ export default function SalesView({
                         )
                       )}
                     </select>
+
+                    <div className="pt-2">
+                      <label className="block font-bold text-slate-700 mb-1">
+                        {docTypeCode === 'RE'
+                          ? 'วันที่ออกใบเสร็จ / วันที่รับชำระเงิน (issue_date):'
+                          : 'วันที่ออกใบส่งของ (issue_date):'}
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={issueDateInput}
+                        onChange={(e) => setIssueDateInput(e.target.value)}
+                        className="w-full px-3.5 py-2 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
                   </div>
 
                   {selectedRefDocId && (() => {
@@ -728,8 +774,8 @@ export default function SalesView({
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                    <div className="md:col-span-5">
                       <label className="block text-xs font-bold text-slate-700 mb-1">ลูกค้า</label>
                       <select
                         value={selectedCustomerId}
@@ -744,13 +790,26 @@ export default function SalesView({
                       </select>
                     </div>
 
-                    <div>
+                    <div className="md:col-span-3">
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        เงื่อนไขภาษีลูกค้า (ปัจจุบัน)
+                        เงื่อนไขภาษีลูกค้า
                       </label>
-                      <div className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700">
+                      <div className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 truncate">
                         {getVatConditionLabel(customerVatCondition)}
                       </div>
+                    </div>
+
+                    <div className="md:col-span-4">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        วันที่ออกเอกสาร (issue_date)
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={issueDateInput}
+                        onChange={(e) => setIssueDateInput(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500"
+                      />
                     </div>
                   </div>
 
@@ -934,6 +993,26 @@ export default function SalesView({
               </button>
             </div>
 
+            {qtStockError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-700 text-xs font-bold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{qtStockError}</span>
+              </div>
+            )}
+
+            <div className="text-xs">
+              <label className="block font-bold text-slate-700 mb-1">
+                วันที่ออกใบแจ้งหนี้ (issue_date)
+              </label>
+              <input
+                type="date"
+                required
+                value={qtIssueDateInput}
+                onChange={(e) => setQtIssueDateInput(e.target.value)}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-800 focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
             <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl text-xs space-y-2">
               <label className="block font-extrabold text-amber-900">
                 เลือกเงื่อนไขลำดับการส่งของและรับชำระเงิน:
@@ -981,7 +1060,21 @@ export default function SalesView({
               <button
                 type="button"
                 onClick={() => {
-                  onAdvanceDocumentStep(qtToInvTarget, 'INV', qtFlowCondition);
+                  for (const item of qtToInvTarget.items || []) {
+                    const invItem = inventory.find((i) => i.id === item.sku);
+                    if (!invItem || invItem.stock < item.qty) {
+                      setQtStockError(
+                        `สต็อกสินค้าไม่เพียงพอ: "${item.name}" ต้องการ ${item.qty} ${item.unit} แต่คงเหลือ ${invItem?.stock || 0} ${item.unit}`
+                      );
+                      return;
+                    }
+                  }
+                  onAdvanceDocumentStep(
+                    qtToInvTarget,
+                    'INV',
+                    qtFlowCondition,
+                    formatIsoToThaiShortDate(qtIssueDateInput)
+                  );
                   setQtToInvTarget(null);
                 }}
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 text-white hover:bg-amber-600 shadow-sm"
@@ -1013,12 +1106,25 @@ export default function SalesView({
               </div>
             </div>
 
+            {voidError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-700 text-xs font-bold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{voidError}</span>
+              </div>
+            )}
+
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">สาเหตุการยกเลิก</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                สาเหตุการยกเลิก (บังคับระบุ) *
+              </label>
               <input
                 type="text"
+                placeholder="ระบุสาเหตุการยกเลิกเอกสาร..."
                 value={voidReason}
-                onChange={(e) => setVoidReason(e.target.value)}
+                onChange={(e) => {
+                  setVoidReason(e.target.value);
+                  if (voidError) setVoidError('');
+                }}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
               />
             </div>
@@ -1032,7 +1138,11 @@ export default function SalesView({
               </button>
               <button
                 onClick={() => {
-                  onVoidDocument(voidTarget.id, voidReason);
+                  if (!voidReason.trim()) {
+                    setVoidError('กรุณากรอกสาเหตุการยกเลิกเอกสารก่อนยืนยัน');
+                    return;
+                  }
+                  onVoidDocument(voidTarget.id, voidReason.trim());
                   setVoidTarget(null);
                 }}
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700"

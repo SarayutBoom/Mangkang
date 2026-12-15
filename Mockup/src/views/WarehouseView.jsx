@@ -9,6 +9,7 @@ import {
   Download,
   Sliders,
   UserCheck,
+  AlertCircle,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -73,6 +74,7 @@ export default function WarehouseView({
   const [adjustMode, setAdjustMode] = useState('subtract'); // 'subtract' = ปรับลด(-) | 'add' = ปรับเพิ่ม(+) | 'exact' = ระบุยอดที่ถูกต้องใหม่
   const [adjustQty, setAdjustQty] = useState(1);
   const [adjustReason, setAdjustReason] = useState('');
+  const [modalError, setModalError] = useState('');
 
   const categories = ['ALL', ...new Set(inventory.map((i) => i.category))];
   const stockDates = ['ALL', ...new Set(inventory.map((i) => i.updatedDate).filter(Boolean))];
@@ -106,7 +108,16 @@ export default function WarehouseView({
 
   const handleSubmitAddStock = (e) => {
     e.preventDefault();
-    if (!stockInItem || addQty <= 0) return;
+    if (!stockInItem) return;
+    if (Number(addQty) <= 0) {
+      setModalError('กรุณาระบุจำนวนสินค้าที่รับเข้าอย่างน้อย 1 หน่วย');
+      return;
+    }
+    if (!checkerName.trim() || !addNote.trim()) {
+      setModalError('กรุณากรอกชื่อผู้ตรวจเช็คสต็อกและหมายเหตุ/เหตุผลให้ครบถ้วน');
+      return;
+    }
+    setModalError('');
     onAddStock(
       stockInItem.id,
       Number(addQty),
@@ -133,7 +144,22 @@ export default function WarehouseView({
 
   const handleSubmitClaim = (e) => {
     e.preventDefault();
-    if (!claimItem || claimQty <= 0 || !claimReason.trim()) return;
+    if (!claimItem) return;
+    if (Number(claimQty) <= 0) {
+      setModalError('กรุณาระบุจำนวนสินค้าเคลมอย่างน้อย 1 หน่วย');
+      return;
+    }
+    if (claimMode === 'damaged' && Number(claimQty) > claimItem.stock) {
+      setModalError(
+        `ไม่สามารถตัดของเสียเกินสต็อกคงเหลือได้ (คงเหลือปัจจุบัน ${claimItem.stock} ${claimItem.unit})`
+      );
+      return;
+    }
+    if (!checkerName.trim() || !claimReason.trim()) {
+      setModalError('กรุณากรอกเหตุผลการเคลมและระบุชื่อผู้ตรวจเช็คสต็อกให้ครบถ้วน');
+      return;
+    }
+    setModalError('');
     onRecordClaim(
       claimItem.id,
       Number(claimQty),
@@ -146,11 +172,25 @@ export default function WarehouseView({
 
   const handleSubmitAdjustment = (e) => {
     e.preventDefault();
-    if (!adjustItem || !adjustReason.trim()) return;
+    if (!adjustItem) return;
+    if (!checkerName.trim() || !adjustReason.trim()) {
+      setModalError('กรุณากรอกสาเหตุการแก้ไขสต็อกและระบุชื่อผู้ตรวจเช็คสต็อกให้ครบถ้วน');
+      return;
+    }
+    const qVal = Number(adjustQty);
+    if ((adjustMode === 'add' || adjustMode === 'subtract') && qVal <= 0) {
+      setModalError('กรุณาระบุจำนวนที่ต้องการปรับปรุงอย่างน้อย 1 หน่วย');
+      return;
+    }
+    if (adjustMode === 'exact' && qVal === adjustItem.stock) {
+      setModalError('ยอดคงเหลือใหม่เท่ากับยอดเดิมในระบบ ไม่มีการเปลี่ยนแปลง');
+      return;
+    }
+    setModalError('');
     onAdjustStock(
       adjustItem.id,
       adjustMode,
-      Number(adjustQty),
+      qVal,
       adjustReason.trim(),
       checkerName.trim()
     );
@@ -484,6 +524,7 @@ export default function WarehouseView({
                                 setAddQty(15);
                                 setAddNote('รับสินค้าเข้าคลังตามรอบสั่งซื้อ');
                                 setCheckerName(activeUser?.name || 'พี่ณรงค์');
+                                setModalError('');
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition-colors"
                             >
@@ -497,6 +538,7 @@ export default function WarehouseView({
                                 setAdjustQty(1);
                                 setAdjustReason('');
                                 setCheckerName(activeUser?.name || 'พี่ณรงค์');
+                                setModalError('');
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors"
                             >
@@ -510,6 +552,7 @@ export default function WarehouseView({
                                 setClaimMode('restock');
                                 setClaimReason('');
                                 setCheckerName(activeUser?.name || 'พี่ณรงค์');
+                                setModalError('');
                               }}
                               className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors"
                             >
@@ -621,7 +664,13 @@ export default function WarehouseView({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSubmitAddStock} className="p-5 space-y-4 text-xs">
+            <form noValidate onSubmit={handleSubmitAddStock} className="p-5 space-y-4 text-xs">
+              {modalError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-700 font-bold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                 <p className="text-[11px] font-bold text-indigo-600">{stockInItem.id}</p>
                 <p className="font-bold text-slate-900 text-sm mt-0.5">{stockInItem.name}</p>
@@ -797,7 +846,13 @@ export default function WarehouseView({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSubmitClaim} className="p-5 space-y-4 text-xs">
+            <form noValidate onSubmit={handleSubmitClaim} className="p-5 space-y-4 text-xs">
+              {modalError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-700 font-bold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                 <p className="font-bold text-slate-900">{claimItem.name}</p>
                 <p className="text-slate-500 mt-0.5">
@@ -922,7 +977,13 @@ export default function WarehouseView({
               </button>
             </div>
 
-            <form onSubmit={handleSubmitAdjustment} className="p-5 space-y-4 text-xs">
+            <form noValidate onSubmit={handleSubmitAdjustment} className="p-5 space-y-4 text-xs">
+              {modalError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-700 font-bold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
                 <div>
                   <p className="font-bold text-slate-900">{adjustItem.name}</p>
@@ -1011,6 +1072,47 @@ export default function WarehouseView({
                   />
                 </div>
               </div>
+
+              {/* แสดงผลคำนวณผลต่าง (change_qty) และยอดคงเหลือใหม่ให้ตรวจสอบก่อนบันทึก */}
+              {(() => {
+                const q = Number(adjustQty) || 0;
+                let previewDiff = 0;
+                let previewNewStock = adjustItem.stock;
+                if (adjustMode === 'add') {
+                  previewDiff = +q;
+                  previewNewStock = adjustItem.stock + q;
+                } else if (adjustMode === 'subtract') {
+                  previewDiff = -Math.min(adjustItem.stock, q);
+                  previewNewStock = Math.max(0, adjustItem.stock - q);
+                } else {
+                  previewDiff = q - adjustItem.stock;
+                  previewNewStock = Math.max(0, q);
+                }
+                return (
+                  <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between">
+                    <div>
+                      <span className="text-slate-600 font-semibold">ผลต่าง (change_qty): </span>
+                      <span
+                        className={`font-extrabold ${
+                          previewDiff > 0
+                            ? 'text-emerald-700'
+                            : previewDiff < 0
+                            ? 'text-rose-700'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {previewDiff > 0 ? `+${previewDiff}` : previewDiff} {adjustItem.unit}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-600 font-semibold">ยอดคงเหลือใหม่: </span>
+                      <span className="font-black text-indigo-800 text-sm">
+                        {previewNewStock} {adjustItem.unit}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
