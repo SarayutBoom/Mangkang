@@ -1,6 +1,8 @@
+name: mangkang-flow
+
 services:
-  app-db:
-    container_name: app-db
+  mangkang-db:
+    container_name: mangkang-db
     image: postgres:17-alpine
     environment:
       - POSTGRES_DB=${DB_NAME:-mangkang_db}
@@ -16,39 +18,39 @@ services:
       timeout: 3s
       retries: 15
 
-  app-backend:
-    container_name: app-backend
+  mangkang-backend:
+    container_name: mangkang-backend
     build: .
     ports:
-      - "8000:8000"
+      - "8100:8000"
     environment:
-      - DB_HOST=app-db
+      - DB_HOST=mangkang-db
       - DB_PORT=5432
       - DB_NAME=${DB_NAME:-mangkang_db}
       - DB_USER=${DB_USER:-admin}
       - DB_PASSWORD=${DB_PASSWORD:-1234}
     depends_on:
-      app-db:
+      mangkang-db:
         condition: service_healthy
 
-  app-frontend:
-    container_name: app-frontend
+  mangkang-frontend:
+    container_name: mangkang-frontend
     build:
       context: ./Frontend
       dockerfile: Dockerfile
     volumes:
       - ./react_nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
-      - "3000:80"
+      - "3100:80"
 
-  reverse_proxy:
+  mangkang-proxy:
     image: nginx:alpine
-    container_name: reverse_proxy
+    container_name: mangkang-proxy
     volumes:
       - ./proxy_params.conf:/etc/nginx/proxy_params:ro
       - ./nginx_default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
-      - app-backend
-      - app-frontend
+      - mangkang-backend
+      - mangkang-frontend
     ports:
-      - "9000:9000"
+      - "9100:9100"

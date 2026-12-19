@@ -381,19 +381,24 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# เปิด CORS รองรับทั้งโหมดรันแยกพอร์ต (Vite 5173 / Nginx 3000) และผ่าน Nginx Reverse Proxy พอร์ต 9000
+# เปิด CORS รองรับทั้งโหมดปกติ (Port 9000 / 3000 / 8000), โหมดรันคู่ขนานแยก Docker (Port 9100 / 3100 / 8100) และพอร์ต localhost ทุกพอร์ต
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:9000",
         "http://127.0.0.1:9000",
+        "http://localhost:9100",
+        "http://127.0.0.1:9100",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "http://localhost:3100",
+        "http://127.0.0.1:3100",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:5174",
         "http://127.0.0.1:5174",
     ],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

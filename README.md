@@ -83,11 +83,11 @@ Mangkang/
 
 ## 🐳 วิธีการ Deploy ระบบจริงด้วย Docker Compose (PostgreSQL 17 + FastAPI + React + Nginx Reverse Proxy)
 
-โครงสร้าง Docker ประกอบด้วย 4 Containers ทำงานร่วมกันผ่านพอร์ตหลัก **`http://localhost:9000`**:
-- **`app-db`** (`postgres:17-alpine`) — ฐานข้อมูล PostgreSQL 17 (เก็บข้อมูลถาวรใน `./pgdata`)
-- **`app-backend`** (`astral/uv:python3.14-alpine`) — FastAPI + SQLModel + `psycopg[binary]` (พอร์ต `8000`)
-- **`app-frontend`** (`node:20-alpine` ➔ `nginx:alpine`) — Build และเสิร์ฟหน้าเว็บ React อัตโนมัติ (พอร์ต `3000:80`)
-- **`reverse_proxy`** (`nginx:alpine`) — Nginx Reverse Proxy พอร์ต **`9000:9000`** (`/` ➔ Frontend, `/api` ➔ Backend)
+โครงสร้าง Docker ประกอบด้วย 4 Containers ทำงานร่วมกันผ่านพอร์ตหลัก **`http://localhost:9100`** (ตั้งแยกพอร์ตและชื่อ Container ไว้เพื่อให้รันพร้อมกับโปรเจกต์อื่นที่พอร์ต `9000` บนเครื่องเดียวกันได้โดยไม่ชนกัน):
+- **`mangkang-db`** (`postgres:17-alpine`) — ฐานข้อมูล PostgreSQL 17 (เก็บข้อมูลถาวรใน `./pgdata`)
+- **`mangkang-backend`** (`astral/uv:python3.14-alpine`) — FastAPI + SQLModel + `psycopg[binary]` (พอร์ต `8100:8000`)
+- **`mangkang-frontend`** (`node:20-alpine` ➔ `nginx:alpine`) — Build และเสิร์ฟหน้าเว็บ React อัตโนมัติ (พอร์ต `3100:80`)
+- **`mangkang-proxy`** (`nginx:alpine`) — Nginx Reverse Proxy พอร์ต **`9100:9100`** (`/` ➔ Frontend, `/api` ➔ Backend)
 
 ### ขั้นตอนการรันบนเครื่องที่มี Docker Desktop
 1. **Clone โปรเจกต์จาก GitHub และสร้างไฟล์ `.env`:**
@@ -100,13 +100,13 @@ Mangkang/
 
 2. **สั่ง Build และ Run Containers ทั้งหมด:**
    ```bash
-   docker compose build --no-cache
-   docker compose up
+   docker compose up -d --build
    ```
 
 3. **เปิดใช้งานบนเบราว์เซอร์:**
-   - หน้าเว็บใช้งานจริง (ผ่าน Reverse Proxy): **`http://localhost:9000`**
-   - เอกสาร API (Swagger UI): **`http://localhost:8000/docs`**
+   - หน้าเว็บใช้งานจริง (ผ่าน Reverse Proxy): **`http://localhost:9100`**
+   - หน้าเว็บ Frontend ตรง: **`http://localhost:3100`**
+   - เอกสาร API (Swagger UI): **`http://localhost:8100/docs`**
 
 ### 🔐 บัญชีผู้ใช้งานเริ่มต้นสำหรับทดสอบระบบ (รหัสผ่านทุกบัญชี: `123456`)
 | ตำแหน่ง (Role) | อีเมล (Email) | รหัสผ่าน | สิทธิ์การใช้งานหลัก |
