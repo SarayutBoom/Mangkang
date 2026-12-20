@@ -41,14 +41,16 @@ export default function ReportsView({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
 
-  // ตัวกรองช่วงเวลา (เดือน และ วันที่) ที่ใช้กรองได้ในทุกรายงาน
+  // ตัวกรองช่วงเวลา (ปี, เดือน และ วันที่) ที่ใช้กรองได้ในทุกรายงาน
+  const [yearFilter, setYearFilter] = useState('ALL'); // 'ALL' | '2026' | '2025' | '2024'
   const [monthFilter, setMonthFilter] = useState('ALL'); // 'ALL' | 'พ.ย. 2026' | 'ต.ค. 2026'
   const [dateFilter, setDateFilter] = useState('ALL'); // 'ALL' หรือวันที่ เช่น '14 พ.ย. 2026'
 
-  // ตัวกรองเฉพาะของแต่ละรายงาน
+  // ตัวกรองเฉพาะของแต่ละรายงาน (รองรับตัวเลือกเปรียบเทียบครบทั้ง 5 โหมดแบบแดชบอร์ด โดยแสดงผลในรูปแบบตารางรายงาน)
   const [reportMainYear, setReportMainYear] = useState('2026');
-  const [reportCompareYear, setReportCompareYear] = useState('2025');
-  const [compareBasis, setCompareBasis] = useState('yoy');
+  const [reportCompareYear, setReportCompareYear] = useState('2024');
+  const [compareBasis, setCompareBasis] = useState('prev_year'); // 'prev_year' | 'next_year' | 'mom' | 'target' | 'custom'
+  const [customCompareMonth, setCustomCompareMonth] = useState('SAME'); // 'SAME' = เดือนเดียวกันของปีที่เลือก หรือระบุเดือน เช่น 'ต.ค.'
   const [targetModalOpen, setTargetModalOpen] = useState(false);
   const [vatFilter, setVatFilter] = useState('ALL');
   const [stockFilter, setStockFilter] = useState('ALL');
@@ -59,9 +61,6 @@ export default function ReportsView({
 
   const handleMainYearChange = (newMainYr) => {
     setReportMainYear(newMainYr);
-    if (newMainYr === reportCompareYear) {
-      setReportCompareYear(newMainYr === '2026' ? '2025' : newMainYr === '2025' ? '2024' : '2025');
-    }
   };
 
   const getSalesByYear = (row, yr) => {
@@ -101,67 +100,107 @@ export default function ReportsView({
     { id: 'void_audit', label: 'ประวัติยกเลิกบิล', icon: RotateCcw },
   ];
 
-  // รวบรวมรายการเดือนและวันที่ที่มีในฐานข้อมูลจริงเพื่อใช้ใน Dropdown กรองข้อมูล
+  // รวบรวมรายการปี เดือน และวันที่ที่มีในฐานข้อมูลจริงเพื่อใช้ใน Dropdown กรองข้อมูลแบบเชื่อมโยงกัน (ปี -> เดือน -> วันที่)
+  const rawMonths =
+    reportsData?.availableMonths ||
+    Array.from(
+      new Set([
+        'พ.ย. 2026',
+        'ต.ค. 2026',
+        'ก.ย. 2026',
+        ...reportDocs
+          .map((d) => (d.date ? d.date.split(' ').slice(1).join(' ') : ''))
+          .filter(Boolean),
+      ])
+    );
+  const rawDates =
+    reportsData?.availableDates ||
+    Array.from(
+      new Set([
+        ...reportDocs.map((d) => d.date),
+        ...reportLogs.map((l) => l.date),
+        ...inventory.map((i) => i.updatedDate).filter(Boolean),
+      ])
+    );
+
+  const availableYears = [
+    'ALL',
+    ...Array.from(
+      new Set([
+        '2026',
+        '2025',
+        '2024',
+        ...rawDates
+          .map((d) => (d ? String(d).trim().split(' ').pop() : ''))
+          .filter((y) => /^\d{4}$/.test(y)),
+      ])
+    ).sort((a, b) => Number(b) - Number(a)),
+  ];
+
   const availableMonths =
     activeReport === 'yoy_compare'
       ? ['ALL', ...salesSeries.map((m) => m.name)]
-      : [
-          'ALL',
-          ...(reportsData?.availableMonths ||
-            Array.from(
-              new Set([
-                'พ.ย. 2026',
-                'ต.ค. 2026',
-                'ก.ย. 2026',
-                ...reportDocs
-                  .map((d) => (d.date ? d.date.split(' ').slice(1).join(' ') : ''))
-                  .filter(Boolean),
-              ])
-            )),
-        ];
+      : ['ALL', ...rawMonths.filter((m) => yearFilter === 'ALL' || m.includes(yearFilter))];
+
   const availableDates = [
     'ALL',
-    ...(reportsData?.availableDates ||
-      Array.from(
-        new Set([
-          ...reportDocs.map((d) => d.date),
-          ...reportLogs.map((l) => l.date),
-          ...inventory.map((i) => i.updatedDate).filter(Boolean),
-        ])
-      )),
+    ...rawDates.filter(
+      (d) =>
+        (yearFilter === 'ALL' || (d && d.includes(yearFilter))) &&
+        (monthFilter === 'ALL' || (d && d.includes(monthFilter)))
+    ),
   ];
 
   const matchesDateAndMonth = (dateStr) => {
     if (!dateStr) return true;
+    const matchYear = yearFilter === 'ALL' || dateStr.includes(yearFilter);
     const matchMonth = monthFilter === 'ALL' || dateStr.includes(monthFilter);
     const matchDate = dateFilter === 'ALL' || dateStr === dateFilter;
-    return matchMonth && matchDate;
+    return matchYear && matchMonth && matchDate;
   };
 
   // ============================================================================
-  // 1. ข้อมูลรายงานเปรียบเทียบยอดขาย (ดึงจากฐานข้อมูลผ่าน API /api/reports)
+  // 1. ข้อมูลรายงานเปรียบเทียบยอดขาย (เลือกข้อมูลได้ครบทั้ง 5 โหมด + เลือกเดือน/ปีเทียบเองได้อิสระ)
   // ============================================================================
+  const prevYearForMain = reportMainYear === '2026' ? '2025' : '2024';
+  const nextYearForMain = reportMainYear === '2024' ? '2025' : '2026';
+  const customTargetRow =
+    compareBasis === 'custom' && customCompareMonth !== 'SAME'
+      ? salesSeries.find((s) => s.name === customCompareMonth) || null
+      : null;
+
   const basisLabelMap = {
-    yoy: `เดือนเดียวกันปี ${reportCompareYear}`,
+    prev_year: `เดือนเดียวกันปีก่อนหน้า (ปี ${prevYearForMain})`,
+    next_year: `เดือนเดียวกันปีถัดไป (ปี ${nextYearForMain})`,
     mom: `เดือนก่อนหน้า (ปี ${reportMainYear})`,
     target: `เป้าหมายยอดขายปี ${reportMainYear}`,
+    custom: customTargetRow
+      ? `เดือน ${customCompareMonth} ปี ${reportCompareYear}`
+      : `เดือนเดียวกันปี ${reportCompareYear}`,
   };
 
   const yoyReportRows = salesSeries
     .map((m, idx) => {
       const mainYearVal = getSalesByYear(m, reportMainYear);
-      const fallbackPrevYear = reportMainYear === '2026' ? '2025' : '2024';
       const prevMonthVal =
         idx > 0
           ? getSalesByYear(salesSeries[idx - 1], reportMainYear)
-          : getSalesByYear(m, fallbackPrevYear);
+          : getSalesByYear(m, prevYearForMain);
 
-      const compareVal =
-        compareBasis === 'yoy'
-          ? getSalesByYear(m, reportCompareYear)
-          : compareBasis === 'mom'
-          ? prevMonthVal
-          : getTargetVal(m.name, reportMainYear);
+      let compareVal = getSalesByYear(m, prevYearForMain);
+      if (compareBasis === 'prev_year') {
+        compareVal = getSalesByYear(m, prevYearForMain);
+      } else if (compareBasis === 'next_year') {
+        compareVal = getSalesByYear(m, nextYearForMain);
+      } else if (compareBasis === 'mom') {
+        compareVal = prevMonthVal;
+      } else if (compareBasis === 'target') {
+        compareVal = getTargetVal(m.name, reportMainYear);
+      } else if (compareBasis === 'custom') {
+        compareVal = customTargetRow
+          ? getSalesByYear(customTargetRow, reportCompareYear)
+          : getSalesByYear(m, reportCompareYear);
+      }
 
       const diffAmount = mainYearVal - compareVal;
       const growthPct = ((diffAmount / (compareVal || 1)) * 100).toFixed(1);
@@ -301,11 +340,13 @@ export default function ReportsView({
       try {
         const downloadedName = await onExportReportCsv({
           report_type: activeReport,
+          year_filter: yearFilter,
           month_filter: monthFilter,
           date_filter: dateFilter,
           main_year: reportMainYear,
           compare_year: reportCompareYear,
           compare_basis: compareBasis,
+          custom_month: compareBasis === 'custom' ? customCompareMonth : '',
           vat_filter: vatFilter,
           log_filter: logFilter,
           stock_filter: stockFilter,
@@ -541,6 +582,7 @@ export default function ReportsView({
                 key={tab.id}
                 onClick={() => {
                   setActiveReport(tab.id);
+                  setYearFilter('ALL');
                   setMonthFilter('ALL');
                   setDateFilter('ALL');
                   setCurrentPage(1);
@@ -558,14 +600,14 @@ export default function ReportsView({
           })}
         </div>
 
-        {/* แถวที่ 2: แถบควบคุม (ฝั่งซ้าย: ตัวกรองย่อยของรายงานนั้นๆ | ฝั่งขวา: เดือน + วันที่ + ปุ่ม Export Excel เรียงแถวเดียวกัน) */}
-        <div className="px-6 py-3.5 bg-slate-50/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* ฝั่งซ้าย: ตัวกรองย่อยตามประเภทรายงานที่เปิดอยู่ */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {activeReport === 'yoy_compare' && (
+        {/* แถวที่ 2: แถบควบคุม */}
+        {activeReport === 'yoy_compare' ? (
+          <div className="px-6 py-3.5 bg-slate-50/60 space-y-3">
+            {/* บรรทัดที่ 1: ฝั่งซ้าย = เลือกปีและเดือนของข้อมูลหลักอยู่ติดกัน | ฝั่งขวา = ปุ่มตั้งค่าเป้าหมาย + Export Excel อยู่ในกรอบเสมอ */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 flex-wrap">
-                {/* เลือกปีหลักที่ต้องการดู */}
-                <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-slate-200">
+                <div className="inline-flex items-center gap-2 bg-white px-3.5 py-1.5 rounded-xl border border-slate-200 shadow-xs">
+                  <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                   <span className="text-xs font-bold text-slate-500">ดูยอดขาย:</span>
                   <select
                     value={reportMainYear}
@@ -576,163 +618,230 @@ export default function ReportsView({
                     <option value="2025">ปี 2025</option>
                     <option value="2024">ปี 2024</option>
                   </select>
+                  <span className="text-slate-300">|</span>
+                  <span className="text-xs font-bold text-slate-500">เดือน:</span>
+                  <select
+                    value={monthFilter}
+                    onChange={(e) => {
+                      setMonthFilter(e.target.value);
+                      setDateFilter('ALL');
+                      setCurrentPage(1);
+                    }}
+                    className="bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none cursor-pointer"
+                  >
+                    {availableMonths.map((m) => (
+                      <option key={m} value={m}>
+                        {m === 'ALL' ? 'ทุกเดือน' : m}
+                      </option>
+                    ))}
+                  </select>
                 </div>
+              </div>
 
-                {/* เลือกรูปแบบการเปรียบเทียบ */}
-                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
-                  {[
-                    { id: 'yoy', label: 'เทียบข้ามปี' },
-                    { id: 'mom', label: 'เทียบเดือนก่อนหน้า' },
-                    { id: 'target', label: 'เทียบเป้าหมาย' },
-                  ].map((b) => (
-                    <button
-                      key={b.id}
-                      onClick={() => setCompareBasis(b.id)}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                        compareBasis === b.id
-                          ? 'bg-indigo-600 text-white shadow-sm'
-                          : 'text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      {b.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* หากเลือกเทียบข้ามปี ให้เลือกปีที่จะนำมาเปรียบเทียบได้อิสระ */}
-                {compareBasis === 'yoy' && (
-                  <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-indigo-200">
-                    <span className="text-xs font-bold text-slate-500">เทียบกับ:</span>
-                    <select
-                      value={reportCompareYear}
-                      onChange={(e) => setReportCompareYear(e.target.value)}
-                      className="bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none cursor-pointer"
-                    >
-                      {['2026', '2025', '2024']
-                        .filter((yr) => yr !== reportMainYear)
-                        .map((yr) => (
-                          <option key={yr} value={yr}>
-                            ปี {yr}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                )}
-
-                {/* ปุ่มตั้งค่าเป้าหมายยอดขายรายเดือน (สำหรับผู้บริหาร/แอดมิน) */}
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
                 {canManageTargets && (
                   <button
                     type="button"
                     onClick={() => setTargetModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold hover:bg-indigo-100 transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold hover:bg-indigo-100 transition-colors shrink-0"
                   >
                     <Target className="w-3.5 h-3.5" /> ตั้งค่าเป้าหมาย
                   </button>
                 )}
+
+                <button
+                  onClick={handleDownloadCurrentReport}
+                  disabled={isExporting}
+                  className="flex items-center gap-1.5 bg-emerald-600 text-white px-4 py-1.5 rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all shadow-sm shrink-0 disabled:opacity-60"
+                >
+                  {isExporting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isExporting ? 'กำลังส่งออก...' : 'Export Excel'}</span>
+                </button>
               </div>
-            )}
-
-            {activeReport === 'sales_vat' && (
-              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
-                {[
-                  { id: 'ALL', label: 'ทุกประเภทภาษี' },
-                  { id: 'vat_out', label: 'VAT นอก (7%)' },
-                  { id: 'vat_in', label: 'VAT ใน (7%)' },
-                  { id: 'no_vat', label: 'ไม่มี VAT' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    onClick={() => setVatFilter(f.id)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                      vatFilter === f.id
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {activeReport === 'stock_movement' && (
-              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
-                {[
-                  { id: 'ALL', label: 'ทุกรายการ' },
-                  { id: 'IN', label: 'รับเข้าคลัง' },
-                  { id: 'OUT', label: 'ตัดสต็อกขาย' },
-                  { id: 'VOID', label: 'ดึงคืน (Void)' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    onClick={() => setLogFilter(f.id)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                      logFilter === f.id
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {activeReport === 'inventory_reorder' && (
-              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
-                {[
-                  { id: 'ALL', label: 'สินค้าทั้งหมด' },
-                  { id: 'LOW_ONLY', label: 'เฉพาะสินค้าใกล้หมด (ต้องสั่งซื้อ)' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    onClick={() => setStockFilter(f.id)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                      stockFilter === f.id
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {(activeReport === 'customer_billing' || activeReport === 'void_audit') && (
-              <span className="text-xs font-semibold text-slate-500">
-                สามารถเลือกกรองข้อมูลตามเดือนและวันที่ทางด้านขวา
-              </span>
-            )}
-          </div>
-
-          {/* ฝั่งขวา: เดือน + วันที่ + ปุ่ม Export Excel เรียงแถวเดียวกันอย่างเป็นระเบียบ */}
-          <div className="flex items-center gap-2 flex-nowrap">
-            <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shrink-0">
-              <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-              <span className="text-xs font-bold text-slate-500">เดือน:</span>
-              <select
-                value={monthFilter}
-                onChange={(e) => {
-                  setMonthFilter(e.target.value);
-                  setDateFilter('ALL');
-                }}
-                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
-              >
-                {availableMonths.map((m) => (
-                  <option key={m} value={m}>
-                    {m === 'ALL' ? 'ทุกเดือน' : m}
-                  </option>
-                ))}
-              </select>
             </div>
 
-            {activeReport !== 'yoy_compare' && (
-              <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shrink-0">
+            {/* บรรทัดที่ 2: โหมดเปรียบเทียบครบ 5 แบบ + ช่องเลือกเดือน/ปีที่จะนำมาเทียบ (เมื่อเลือกโหมดกำหนดเอง) */}
+            <div className="flex items-center gap-2 flex-wrap pt-2.5 border-t border-slate-200/70">
+              <span className="text-xs font-bold text-slate-500 mr-0.5">รูปแบบการเปรียบเทียบ:</span>
+              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 flex-wrap">
+                {[
+                  { id: 'prev_year', label: 'เทียบปีก่อนหน้า' },
+                  { id: 'next_year', label: 'เทียบปีถัดไป' },
+                  { id: 'mom', label: 'เทียบเดือนก่อนหน้า' },
+                  { id: 'target', label: 'เทียบเป้าหมาย' },
+                  { id: 'custom', label: 'เลือกเดือน/ปีเทียบเอง' },
+                ].map((b) => (
+                  <button
+                    key={b.id}
+                    onClick={() => setCompareBasis(b.id)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                      compareBasis === b.id
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+
+              {compareBasis === 'custom' && (
+                <div className="inline-flex items-center gap-2 bg-indigo-50/70 px-3.5 py-1.5 rounded-xl border border-indigo-200">
+                  <span className="text-xs font-bold text-indigo-700">เทียบกับ:</span>
+                  <select
+                    value={customCompareMonth}
+                    onChange={(e) => setCustomCompareMonth(e.target.value)}
+                    className="bg-transparent text-xs font-extrabold text-indigo-900 focus:outline-none cursor-pointer"
+                  >
+                    <option value="SAME">เดือนเดียวกัน</option>
+                    {salesSeries.map((m) => (
+                      <option key={m.name} value={m.name}>
+                        เดือน {m.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-indigo-300">|</span>
+                  <select
+                    value={reportCompareYear}
+                    onChange={(e) => setReportCompareYear(e.target.value)}
+                    className="bg-transparent text-xs font-extrabold text-indigo-900 focus:outline-none cursor-pointer"
+                  >
+                    <option value="2026">ปี 2026</option>
+                    <option value="2025">ปี 2025</option>
+                    <option value="2024">ปี 2024</option>
+                  </select>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="px-6 py-3.5 bg-slate-50/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* ฝั่งซ้าย: ตัวกรองย่อยตามประเภทรายงานที่เปิดอยู่ */}
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              {activeReport === 'sales_vat' && (
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 flex-wrap">
+                  {[
+                    { id: 'ALL', label: 'ทุกประเภทภาษี' },
+                    { id: 'vat_out', label: 'VAT นอก (7%)' },
+                    { id: 'vat_in', label: 'VAT ใน (7%)' },
+                    { id: 'no_vat', label: 'ไม่มี VAT' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setVatFilter(f.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                        vatFilter === f.id
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {activeReport === 'stock_movement' && (
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 flex-wrap">
+                  {[
+                    { id: 'ALL', label: 'ทุกรายการ' },
+                    { id: 'IN', label: 'รับเข้าคลัง' },
+                    { id: 'OUT', label: 'ตัดสต็อกขาย' },
+                    { id: 'VOID', label: 'ดึงคืน (Void)' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setLogFilter(f.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                        logFilter === f.id
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {activeReport === 'inventory_reorder' && (
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 flex-wrap">
+                  {[
+                    { id: 'ALL', label: 'สินค้าทั้งหมด' },
+                    { id: 'LOW_ONLY', label: 'เฉพาะสินค้าใกล้หมด (ต้องสั่งซื้อ)' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setStockFilter(f.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                        stockFilter === f.id
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {(activeReport === 'customer_billing' || activeReport === 'void_audit') && (
+                <span className="text-xs font-semibold text-slate-500">
+                  สามารถเลือกกรองข้อมูลตามปี เดือน และวันที่ทางด้านขวา
+                </span>
+              )}
+            </div>
+
+            {/* ฝั่งขวา: กรองตาม ปี | เดือน | วันที่ อยู่ในกรอบเดียวกัน + ปุ่ม Export Excel */}
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              <div className="inline-flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shrink-0">
+                <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span className="text-xs font-bold text-slate-500">ปี:</span>
+                <select
+                  value={yearFilter}
+                  onChange={(e) => {
+                    setYearFilter(e.target.value);
+                    setMonthFilter('ALL');
+                    setDateFilter('ALL');
+                    setCurrentPage(1);
+                  }}
+                  className="bg-transparent text-xs font-extrabold text-indigo-700 focus:outline-none cursor-pointer"
+                >
+                  {availableYears.map((y) => (
+                    <option key={y} value={y}>
+                      {y === 'ALL' ? 'ทุกปี' : `ปี ${y}`}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-slate-300">|</span>
+                <span className="text-xs font-bold text-slate-500">เดือน:</span>
+                <select
+                  value={monthFilter}
+                  onChange={(e) => {
+                    setMonthFilter(e.target.value);
+                    setDateFilter('ALL');
+                    setCurrentPage(1);
+                  }}
+                  className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+                >
+                  {availableMonths.map((m) => (
+                    <option key={m} value={m}>
+                      {m === 'ALL' ? 'ทุกเดือน' : m}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-slate-300">|</span>
                 <span className="text-xs font-bold text-slate-500">วันที่:</span>
                 <select
                   value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
+                  onChange={(e) => {
+                    setDateFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
                   className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
                 >
                   {availableDates.map((d) => (
@@ -742,22 +851,22 @@ export default function ReportsView({
                   ))}
                 </select>
               </div>
-            )}
 
-            <button
-              onClick={handleDownloadCurrentReport}
-              disabled={isExporting}
-              className="flex items-center gap-1.5 bg-emerald-600 text-white px-4 py-1.5 rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all shadow-sm shrink-0 disabled:opacity-60"
-            >
-              {isExporting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              <span>{isExporting ? 'กำลังส่งออก...' : 'Export Excel'}</span>
-            </button>
+              <button
+                onClick={handleDownloadCurrentReport}
+                disabled={isExporting}
+                className="flex items-center gap-1.5 bg-emerald-600 text-white px-4 py-1.5 rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all shadow-sm shrink-0 disabled:opacity-60"
+              >
+                {isExporting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{isExporting ? 'กำลังส่งออก...' : 'Export Excel'}</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* =====================================================================

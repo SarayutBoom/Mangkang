@@ -1,0 +1,20 @@
+Run
+frontend 
+cd Frontend
+npm run dev
+
+backend
+cd Backend
+.\.venv\Scripts\fastapi dev main.py
+
+user
+boom@mangkang.com ผู้ดูแลระบบ
+thanawat@mangkang.com ผู้บริหาร
+non@mangkang.com ฝ่ายขาย
+narong@mangkang.com ฝ่ายคลัง
+
+password 
+123456
+
+--------
+git clone https://github.com/SarayutBoom/Mangkang.git

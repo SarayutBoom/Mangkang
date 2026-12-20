@@ -26,12 +26,18 @@ def _get_inventory_status(stock_qty: int, min_qty: int) -> str:
     return "ปกติ"
 
 
-def _matches_date_and_month(date_str: str | None, month_filter: str, date_filter: str) -> bool:
+def _matches_date_and_month(
+    date_str: str | None,
+    month_filter: str,
+    date_filter: str,
+    year_filter: str = "ALL",
+) -> bool:
     if not date_str:
         return True
+    match_year = year_filter == "ALL" or (year_filter in date_str)
     match_month = month_filter == "ALL" or (month_filter in date_str)
     match_date = date_filter == "ALL" or (date_str == date_filter)
-    return match_month and match_date
+    return match_year and match_month and match_date
 
 
 def build_reports_payload(session: Session) -> dict:
@@ -185,11 +191,14 @@ def _get_sales_by_year(row: dict, yr: str) -> float:
 def generate_report_csv(
     session: Session,
     report_type: str,
+    year_filter: str = "ALL",
     month_filter: str = "ALL",
     date_filter: str = "ALL",
     main_year: str = "2026",
     compare_year: str = "2025",
-    compare_basis: str = "yoy",
+    compare_basis: str = "prev_year",
+    base_month: str = "",
+    custom_month: str = "",
     vat_filter: str = "ALL",
     log_filter: str = "ALL",
     stock_filter: str = "ALL",
@@ -208,12 +217,27 @@ def generate_report_csv(
     filename = "report_mangkang.csv"
 
     if report_type == "yoy_compare":
+        prev_yr = "2025" if main_year == "2026" else "2024"
+        next_yr = "2025" if main_year == "2024" else "2026"
+        custom_target_row = (
+            next((s for s in sales_series if s["name"] == custom_month), None)
+            if (compare_basis == "custom" and custom_month and custom_month != "SAME")
+            else None
+        )
+        custom_label = (
+            f"เดือน {custom_month} ปี {compare_year}"
+            if custom_target_row
+            else f"เดือนเดียวกันปี {compare_year}"
+        )
         basis_label_map = {
-            "yoy": f"เดือนเดียวกันปี {compare_year}",
+            "prev_year": f"เดือนเดียวกันปีก่อนหน้า (ปี {prev_yr})",
+            "next_year": f"เดือนเดียวกันปีถัดไป (ปี {next_yr})",
             "mom": f"เดือนก่อนหน้า (ปี {main_year})",
             "target": f"เป้าหมายยอดขายปี {main_year}",
+            "custom": custom_label,
+            "yoy": f"เดือนเดียวกันปี {compare_year}",
         }
-        basis_label = basis_label_map.get(compare_basis, basis_label_map["yoy"])
+        basis_label = basis_label_map.get(compare_basis, basis_label_map["prev_year"])
         headers = [
             "เดือน",
             f"ฐานเปรียบเทียบ: {basis_label} (บาท)",
@@ -227,22 +251,27 @@ def generate_report_csv(
             if month_filter != "ALL" and not month_filter.startswith(m["name"]):
                 continue
             main_val = _get_sales_by_year(m, main_year)
-            fallback_prev = "2025" if main_year == "2026" else "2024"
             prev_month_val = (
                 _get_sales_by_year(sales_series[idx - 1], main_year)
                 if idx > 0
-                else _get_sales_by_year(m, fallback_prev)
+                else _get_sales_by_year(m, prev_yr)
             )
-            if compare_basis == "yoy":
-                comp_val = _get_sales_by_year(m, compare_year)
+            if compare_basis == "prev_year":
+                comp_val = _get_sales_by_year(m, prev_yr)
+            elif compare_basis == "next_year":
+                comp_val = _get_sales_by_year(m, next_yr)
             elif compare_basis == "mom":
                 comp_val = prev_month_val
-            else:
+            elif compare_basis == "target":
                 comp_val = float(
                     monthly_targets.get("targetsByYear", {})
                     .get(main_year, {})
                     .get(m["name"], 100000)
                 )
+            elif custom_target_row is not None:
+                comp_val = _get_sales_by_year(custom_target_row, compare_year)
+            else:
+                comp_val = _get_sales_by_year(m, compare_year)
             diff = round(main_val - comp_val, 2)
             pct = round((diff / (comp_val or 1.0)) * 100, 1)
             total_this += main_val
@@ -276,7 +305,7 @@ def generate_report_csv(
             if d["status"] != "ยกเลิก"
             and d["docTypeCode"] != "QT"
             and (vat_filter == "ALL" or d["vatCondition"] == vat_filter)
-            and _matches_date_and_month(d["date"], month_filter, date_filter)
+            and _matches_date_and_month(d["date"], month_filter, date_filter, year_filter)
         ]
         headers = [
             "เลขที่เอกสาร",
@@ -330,7 +359,7 @@ def generate_report_csv(
     elif report_type == "stock_movement":
         filtered_logs = []
         for lg in logs:
-            if not _matches_date_and_month(lg["date"], month_filter, date_filter):
+            if not _matches_date_and_month(lg["date"], month_filter, date_filter, year_filter):
                 continue
             if log_filter == "IN" and not (lg["qty"] > 0 and "คืน" not in lg["type"]):
                 continue
@@ -386,7 +415,7 @@ def generate_report_csv(
         filtered_inv = [
             i
             for i in inv_rows
-            if _matches_date_and_month(i["updatedDate"], month_filter, date_filter)
+            if _matches_date_and_month(i["updatedDate"], month_filter, date_filter, year_filter)
             and (stock_filter != "LOW_ONLY" or i["status"] != "ปกติ")
         ]
         headers = [
@@ -451,7 +480,7 @@ def generate_report_csv(
                 for d in docs
                 if d["customerId"] == c["id"]
                 and d["status"] != "ยกเลิก"
-                and _matches_date_and_month(d["date"], month_filter, date_filter)
+                and _matches_date_and_month(d["date"], month_filter, date_filter, year_filter)
             ]
             pending_amt = sum(
                 float(d["amount"]) for d in c_docs if d["status"] in UNPAID_STATUSES
@@ -495,7 +524,7 @@ def generate_report_csv(
             d
             for d in docs
             if d["status"] == "ยกเลิก"
-            and _matches_date_and_month(d["date"], month_filter, date_filter)
+            and _matches_date_and_month(d["date"], month_filter, date_filter, year_filter)
         ]
         headers = [
             "เลขที่เอกสารที่ยกเลิก",
