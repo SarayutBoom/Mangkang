@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import time
 from urllib.parse import quote_plus
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, Session, SQLModel, create_engine
 
 
@@ -130,6 +131,26 @@ class StockMovement(SQLModel, table=True):
     performed_by: str = Field(max_length=20, foreign_key="users.user_id")
     note: str  # เหตุผล / รายละเอียดการตรวจสอบ (บังคับระบุ)
     created_at: datetime = Field(default_factory=get_utc_now)
+
+
+# 7. ตารางสรุปยอดสต็อกคงเหลือประจำเดือน (monthly_stock_balances)
+# เก็บยอดยกมาต้นเดือน / รับเข้า / จ่ายออก / คงเหลือสิ้นเดือนต่อสินค้าและเดือน
+# เพื่อไม่ต้องสแกนคำนวณย้อนหลังใหม่ทั้งหมดทุกครั้ง และอัปเดต Roll-Forward อัตโนมัติเมื่อมีการปรับสต็อกหรือ Void
+class MonthlyStockBalance(SQLModel, table=True):
+    __tablename__ = "monthly_stock_balances"
+    __table_args__ = (
+        UniqueConstraint("sku_id", "year", "month", name="uq_monthly_stock_sku_ym"),
+    )
+
+    balance_id: int | None = Field(default=None, primary_key=True)
+    sku_id: str = Field(max_length=20, foreign_key="products.sku_id", index=True)
+    year: int = Field(index=True)
+    month: int = Field(ge=1, le=12, index=True)
+    opening_qty: int = Field(default=0)  # ยอดยกมาจากเดือนก่อนหน้า
+    in_qty: int = Field(default=0)  # รวมรับเข้า / คืนสต็อก Void / เคลมคืน / ปรับเพิ่มในเดือน
+    out_qty: int = Field(default=0)  # รวมตัดขาย / เคลมของเสีย / ปรับลดในเดือน
+    closing_qty: int = Field(default=0)  # ยอดคงเหลือสิ้นเดือน = opening_qty + in_qty - out_qty
+    updated_at: datetime = Field(default_factory=get_utc_now)
 
 
 # ==============================================================================

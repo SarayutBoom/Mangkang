@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Plus,
   Edit3,
@@ -13,6 +13,7 @@ import {
   getVatConditionStyle,
   PaginationBar,
 } from '../utils/helpers';
+import { fetchCustomersPageApi } from '../services/api';
 
 export default function CustomersView({ customers, onSaveCustomer }) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -21,6 +22,25 @@ export default function CustomersView({ customers, onSaveCustomer }) {
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
+  const [pagedCustomersState, setPagedCustomersState] = useState(null);
+
+  // ดึงข้อมูลลูกค้าแบบ Server-Side Pagination (ทีละ Page) จาก Backend
+  useEffect(() => {
+    let cancelled = false;
+    fetchCustomersPageApi({
+      page: currentPage,
+      page_size: pageSize,
+      vat_condition: vatTabFilter,
+      search: searchQuery,
+    })
+      .then((res) => {
+        if (!cancelled) setPagedCustomersState(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPage, pageSize, vatTabFilter, searchQuery, customers]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -214,16 +234,17 @@ export default function CustomersView({ customers, onSaveCustomer }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filteredCustomers.length === 0 ? (
+              {(pagedCustomersState ? pagedCustomersState.items : filteredCustomers.slice((currentPage - 1) * pageSize, currentPage * pageSize)).length === 0 ? (
                 <tr>
                   <td colSpan="6" className="p-8 text-center text-xs text-slate-400">
                     ไม่พบข้อมูลลูกค้าที่ตรงตามเงื่อนไขการค้นหา
                   </td>
                 </tr>
               ) : (
-                filteredCustomers
-                  .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-                  .map((c) => {
+                (pagedCustomersState
+                  ? pagedCustomersState.items
+                  : filteredCustomers.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                ).map((c) => {
                     const custId = c.customer_id ?? c.id;
                     const custName = c.company_name ?? c.name;
                     const custType = c.customer_type ?? c.type ?? 'นิติบุคคล';
@@ -277,7 +298,7 @@ export default function CustomersView({ customers, onSaveCustomer }) {
         </div>
         <PaginationBar
           currentPage={currentPage}
-          totalItems={filteredCustomers.length}
+          totalItems={pagedCustomersState ? pagedCustomersState.total : filteredCustomers.length}
           pageSize={pageSize}
           onPageChange={setCurrentPage}
           onPageSizeChange={setPageSize}

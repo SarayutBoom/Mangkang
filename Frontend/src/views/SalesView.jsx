@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Plus,
   FileText,
@@ -30,6 +30,7 @@ import {
   thaiBahtText,
   PaginationBar,
 } from '../utils/helpers';
+import { fetchDocumentsPageApi } from '../services/api';
 
 const getTodayIso = () => {
   const now = new Date();
@@ -52,6 +53,27 @@ export default function SalesView({
   const [dateFilter, setDateFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
+  const [pagedDocsState, setPagedDocsState] = useState(null);
+
+  // ดึงข้อมูลเอกสารแบบ Server-Side Pagination (ทีละ Page) จาก Backend
+  useEffect(() => {
+    let cancelled = false;
+    fetchDocumentsPageApi({
+      page: currentPage,
+      page_size: pageSize,
+      step: filterType,
+      month: monthFilter,
+      date: dateFilter,
+      search: searchTerm,
+    })
+      .then((res) => {
+        if (!cancelled) setPagedDocsState(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPage, pageSize, filterType, monthFilter, dateFilter, searchTerm, documents]);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [docTypeCode, setDocTypeCode] = useState('QT');
@@ -528,16 +550,17 @@ export default function SalesView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredDocuments.length === 0 ? (
+                {(pagedDocsState ? pagedDocsState.items : filteredDocuments.slice((currentPage - 1) * pageSize, currentPage * pageSize)).length === 0 ? (
                   <tr>
                     <td colSpan={8} className="p-8 text-center text-xs text-slate-400">
                       ไม่พบรายการเอกสารที่ตรงตามเงื่อนไขการค้นหา
                     </td>
                   </tr>
                 ) : (
-                filteredDocuments
-                  .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-                  .map((doc) => {
+                (pagedDocsState
+                  ? pagedDocsState.items
+                  : filteredDocuments.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                ).map((doc) => {
                   const isVoidable =
                     doc.status !== 'ยกเลิก' && doc.status !== 'เสร็จสิ้น';
 
@@ -710,7 +733,7 @@ export default function SalesView({
           </div>
           <PaginationBar
             currentPage={currentPage}
-            totalItems={filteredDocuments.length}
+            totalItems={pagedDocsState ? pagedDocsState.total : filteredDocuments.length}
             pageSize={pageSize}
             onPageChange={setCurrentPage}
             onPageSizeChange={setPageSize}

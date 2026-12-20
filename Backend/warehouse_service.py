@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from sqlmodel import Session, select
 
-from database import Product, StockMovement, engine
+from database import MonthlyStockBalance, Product, StockMovement, engine, get_utc_now
 
 BKK_TZ = timezone(timedelta(hours=7))
 
@@ -175,6 +175,111 @@ def seed_initial_stock_movements():
         session.commit()
 
 
+def _iter_ym_range(start_ym: tuple[int, int], end_ym: tuple[int, int]) -> list[tuple[int, int]]:
+    """สร้างรายการ (year, month) ต่อเนื่องตั้งแต่ start_ym ถึง end_ym"""
+    res: list[tuple[int, int]] = []
+    y, m = start_ym
+    end_y, end_m = end_ym
+    while (y, m) <= (end_y, end_m):
+        res.append((y, m))
+        if m == 12:
+            y += 1
+            m = 1
+        else:
+            m += 1
+    return res
+
+
+def sync_monthly_stock_balance(
+    session: Session,
+    sku_id: str,
+    movement_dt: datetime | None = None,
+) -> None:
+    """อัปเดตตาราง monthly_stock_balances ของสินค้า sku_id และทำ Roll-Forward ไปยังเดือนถัดๆ ไปอัตโนมัติ
+    เรียกใช้ภายใน Transaction เดียวกันทุกครั้งที่รับเข้า ตัดขาย ปรับสต็อก เคลม หรือ Void บิล
+    """
+    product = session.get(Product, sku_id)
+    if not product:
+        return
+
+    movements = session.exec(
+        select(StockMovement).where(StockMovement.sku_id == sku_id)
+    ).all()
+    existing_rows = session.exec(
+        select(MonthlyStockBalance).where(MonthlyStockBalance.sku_id == sku_id)
+    ).all()
+    existing_map = {(r.year, r.month): r for r in existing_rows}
+
+    mv_by_ym: dict[tuple[int, int], tuple[int, int]] = {}
+    for mv in movements:
+        local_dt = _to_bkk_datetime(mv.created_at)
+        ym = (local_dt.year, local_dt.month)
+        prev_in, prev_out = mv_by_ym.get(ym, (0, 0))
+        if mv.change_qty > 0:
+            mv_by_ym[ym] = (prev_in + mv.change_qty, prev_out)
+        elif mv.change_qty < 0:
+            mv_by_ym[ym] = (prev_in, prev_out + abs(mv.change_qty))
+
+    target_dt = _to_bkk_datetime(movement_dt) if movement_dt else _to_bkk_datetime(None)
+    anchor_yms = set(existing_map.keys()) | set(mv_by_ym.keys()) | {
+        (2026, 9),
+        (2026, 10),
+        (2026, 11),
+        (target_dt.year, target_dt.month),
+    }
+    min_ym = min(anchor_yms)
+    max_ym = max(anchor_yms)
+    timeline = _iter_ym_range(min_ym, max_ym)
+
+    # คำนวณยอดคงเหลือปลายสุด (max_ym) จาก products.stock_qty แล้วย้อนหาต้นงวดเพื่อ Roll-Forward ให้ทุกเดือนตรงกัน 100%
+    total_net_in_timeline = sum(
+        mv_by_ym.get(ym, (0, 0))[0] - mv_by_ym.get(ym, (0, 0))[1] for ym in timeline
+    )
+    running_qty = int(product.stock_qty) - total_net_in_timeline
+    now_utc = get_utc_now()
+
+    for yr, mo in timeline:
+        in_q, out_q = mv_by_ym.get((yr, mo), (0, 0))
+        opening_q = running_qty
+        closing_q = opening_q + in_q - out_q
+        running_qty = closing_q
+
+        row = existing_map.get((yr, mo))
+        if row:
+            row.opening_qty = opening_q
+            row.in_qty = in_q
+            row.out_qty = out_q
+            row.closing_qty = closing_q
+            row.updated_at = now_utc
+            session.add(row)
+        else:
+            session.add(
+                MonthlyStockBalance(
+                    sku_id=sku_id,
+                    year=yr,
+                    month=mo,
+                    opening_qty=opening_q,
+                    in_qty=in_q,
+                    out_qty=out_q,
+                    closing_qty=closing_q,
+                    updated_at=now_utc,
+                )
+            )
+
+
+def seed_initial_monthly_stock_balances():
+    """สร้างข้อมูลสรุปยอดสต็อกประจำเดือนตั้งต้นลงตาราง monthly_stock_balances อัตโนมัติหากยังว่าง"""
+    with Session(engine) as session:
+        existing = session.exec(select(MonthlyStockBalance)).first()
+        if existing:
+            return
+        products = session.exec(select(Product).order_by(Product.sku_id)).all()
+        for prod in products:
+            sync_monthly_stock_balance(session, prod.sku_id, _bkk_dt(2026, 11, 14, 16, 10))
+        session.commit()
+
+
 def seed_initial_warehouse_data():
     seed_initial_products()
     seed_initial_stock_movements()
+    seed_initial_monthly_stock_balances()

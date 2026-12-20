@@ -40,12 +40,18 @@ from document_service import (
     seed_initial_documents,
     serialize_document,
 )
-from reports_service import build_reports_payload, generate_report_csv
+from reports_service import (
+    build_reports_payload,
+    build_stock_ledger_response,
+    generate_report_csv,
+)
 from warehouse_service import (
+    seed_initial_monthly_stock_balances,
     seed_initial_products,
     seed_initial_stock_movements,
     serialize_product,
     serialize_stock_movement,
+    sync_monthly_stock_balance,
 )
 
 
@@ -371,6 +377,7 @@ async def lifespan(app: FastAPI):
     seed_initial_products()
     seed_initial_documents()
     seed_initial_stock_movements()
+    seed_initial_monthly_stock_balances()
     yield
 
 
@@ -703,9 +710,48 @@ def _validate_customer_payload(payload: CustomerUpsertRequest) -> dict:
 
 
 @app.get("/api/customers")
-def list_customers(session: SessionDep, _current_user: CurrentUserDep):
+def list_customers(
+    session: SessionDep,
+    _current_user: CurrentUserDep,
+    page: int | None = None,
+    page_size: int = 15,
+    vat_condition: str = "ALL",
+    customer_type: str = "ALL",
+    search: str = "",
+):
     customers = session.exec(select(Customer).order_by(Customer.customer_id)).all()
-    return [serialize_customer(c) for c in customers]
+    serialized_all = [serialize_customer(c) for c in customers]
+    if page is None:
+        return serialized_all
+
+    q = search.strip().lower()
+    filtered = [
+        c
+        for c in serialized_all
+        if (vat_condition == "ALL" or c["vatCondition"] == vat_condition)
+        and (customer_type == "ALL" or c["type"] == customer_type)
+        and (
+            not q
+            or q in c["name"].lower()
+            or q in c["id"].lower()
+            or q in (c["taxId"] or "").lower()
+            or q in (c["contact"] or "").lower()
+            or q in (c["phone"] or "").lower()
+        )
+    ]
+    total = len(filtered)
+    safe_ps = max(1, min(page_size, 100))
+    total_pages = max(1, (total + safe_ps - 1) // safe_ps)
+    safe_page = max(1, min(page, total_pages))
+    start = (safe_page - 1) * safe_ps
+    return {
+        "items": filtered[start : start + safe_ps],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_ps,
+        "total_pages": total_pages,
+        "totalAll": len(serialized_all),
+    }
 
 
 @app.post("/api/customers")
@@ -821,13 +867,71 @@ def _generate_next_sku_id(session: Session) -> str:
 
 
 @app.get("/api/products")
-def list_products(session: SessionDep, _current_user: CurrentUserDep):
+def list_products(
+    session: SessionDep,
+    _current_user: CurrentUserDep,
+    page: int | None = None,
+    page_size: int = 15,
+    status: str = "ALL",
+    category: str = "ALL",
+    date: str = "ALL",
+    search: str = "",
+):
     products = session.exec(select(Product).order_by(Product.sku_id)).all()
-    return [serialize_product(p) for p in products]
+    serialized_all = [serialize_product(p) for p in products]
+    if page is None:
+        return serialized_all
+
+    q = search.strip().lower()
+    low_stock_count = sum(1 for p in serialized_all if p["stock"] <= p["min"])
+    categories = sorted({p["category"] for p in serialized_all if p["category"]})
+    stock_dates = list(dict.fromkeys(p["updatedDate"] for p in serialized_all if p["updatedDate"]))
+
+    filtered = [
+        p
+        for p in serialized_all
+        if (status != "LOW_ONLY" or p["stock"] <= p["min"])
+        and (category == "ALL" or p["category"] == category)
+        and (date == "ALL" or p["updatedDate"] == date)
+        and (
+            not q
+            or q in p["id"].lower()
+            or q in p["name"].lower()
+            or q in (p["category"] or "").lower()
+        )
+    ]
+    total = len(filtered)
+    safe_ps = max(1, min(page_size, 100))
+    total_pages = max(1, (total + safe_ps - 1) // safe_ps)
+    safe_page = max(1, min(page, total_pages))
+    start = (safe_page - 1) * safe_ps
+    total_inventory_val = round(sum(p["stock"] * p["price"] for p in filtered), 2)
+    return {
+        "items": filtered[start : start + safe_ps],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_ps,
+        "total_pages": total_pages,
+        "totalProducts": len(serialized_all),
+        "lowStockCount": low_stock_count,
+        "totalInventoryValue": total_inventory_val,
+        "categories": categories,
+        "stockDates": stock_dates,
+    }
 
 
 @app.get("/api/stock-movements")
-def list_stock_movements(session: SessionDep, _current_user: CurrentUserDep):
+def list_stock_movements(
+    session: SessionDep,
+    _current_user: CurrentUserDep,
+    page: int | None = None,
+    page_size: int = 15,
+    log_type: str = "ALL",
+    year: str = "ALL",
+    month: str = "ALL",
+    date: str = "ALL",
+    search: str = "",
+):
     products_map = {
         p.sku_id: p.product_name for p in session.exec(select(Product)).all()
     }
@@ -837,10 +941,90 @@ def list_stock_movements(session: SessionDep, _current_user: CurrentUserDep):
             StockMovement.log_id.desc(),
         )
     ).all()
-    return [
+    serialized_all = [
         serialize_stock_movement(m, products_map.get(m.sku_id, m.sku_id))
         for m in movements
     ]
+    if page is None:
+        return serialized_all
+
+    q = search.strip().lower()
+    raw_dates = list(dict.fromkeys(m["date"] for m in serialized_all if m["date"]))
+    raw_months = list(dict.fromkeys(m["month"] for m in serialized_all if m["month"]))
+    avail_years = sorted(
+        {"2026", "2025", "2024"}
+        | {
+            d.strip().split()[-1]
+            for d in raw_dates
+            if d and d.strip().split()[-1].isdigit()
+        },
+        reverse=True,
+    )
+    avail_months = [m for m in raw_months if year == "ALL" or year in m]
+    avail_dates = [
+        d
+        for d in raw_dates
+        if (year == "ALL" or year in d) and (month == "ALL" or month in d)
+    ]
+
+    filtered = []
+    for lg in serialized_all:
+        if year != "ALL" and year not in (lg["date"] or ""):
+            continue
+        if month != "ALL" and lg["month"] != month and month not in (lg["date"] or ""):
+            continue
+        if date != "ALL" and lg["date"] != date:
+            continue
+        mv_type = lg.get("movement_type") or ""
+        if log_type == "IN" and not (
+            mv_type == "STOCK_IN" if mv_type else (lg["qty"] > 0 and "คืน" not in lg["type"])
+        ):
+            continue
+        if log_type == "OUT" and not (
+            mv_type == "STOCK_OUT" if mv_type else lg["qty"] < 0
+        ):
+            continue
+        if log_type == "VOID" and not (
+            mv_type == "VOID_RETURN" if mv_type else "คืน" in lg["type"]
+        ):
+            continue
+        if log_type == "ADJUST" and mv_type not in (
+            "ADJUST_ADD",
+            "ADJUST_SUBTRACT",
+            "CLAIM_RESTOCK",
+            "CLAIM_DAMAGED",
+        ):
+            continue
+        if q and not (
+            q in (lg["sku"] or "").lower()
+            or q in (lg["productName"] or "").lower()
+            or q in (lg["note"] or "").lower()
+            or q in (lg["actor"] or "").lower()
+            or q in (lg["ref"] or "").lower()
+        ):
+            continue
+        filtered.append(lg)
+
+    total = len(filtered)
+    safe_ps = max(1, min(page_size, 100))
+    total_pages = max(1, (total + safe_ps - 1) // safe_ps)
+    safe_page = max(1, min(page, total_pages))
+    start = (safe_page - 1) * safe_ps
+    total_in_qty = sum(lg["qty"] for lg in filtered if lg["qty"] > 0)
+    total_out_qty = sum(abs(lg["qty"]) for lg in filtered if lg["qty"] < 0)
+    return {
+        "items": filtered[start : start + safe_ps],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_ps,
+        "total_pages": total_pages,
+        "totalAll": len(serialized_all),
+        "totalInQty": total_in_qty,
+        "totalOutQty": total_out_qty,
+        "availableYears": avail_years,
+        "availableMonths": avail_months,
+        "availableDates": avail_dates,
+    }
 
 
 @app.post("/api/products")
@@ -891,6 +1075,8 @@ def create_product_api(
         )
         session.add(initial_movement)
 
+    session.flush()
+    sync_monthly_stock_balance(session, new_sku, now_utc)
     session.commit()
     session.refresh(new_product)
     if initial_movement:
@@ -943,6 +1129,8 @@ def stock_in_product_api(
         created_at=now_utc,
     )
     session.add(movement)
+    session.flush()
+    sync_monthly_stock_balance(session, product.sku_id, now_utc)
     session.commit()
     session.refresh(product)
     session.refresh(movement)
@@ -1018,6 +1206,8 @@ def adjust_product_stock_api(
         created_at=now_utc,
     )
     session.add(movement)
+    session.flush()
+    sync_monthly_stock_balance(session, product.sku_id, now_utc)
     session.commit()
     session.refresh(product)
     session.refresh(movement)
@@ -1081,6 +1271,8 @@ def record_product_claim_api(
         created_at=now_utc,
     )
     session.add(movement)
+    session.flush()
+    sync_monthly_stock_balance(session, product.sku_id, now_utc)
     session.commit()
     session.refresh(product)
     session.refresh(movement)
@@ -1134,19 +1326,21 @@ def _build_serialized_document(session: Session, doc: Document) -> dict:
 
 
 @app.get("/api/documents")
-def list_documents(session: SessionDep, _current_user: CurrentUserDep):
+def list_documents(
+    session: SessionDep,
+    _current_user: CurrentUserDep,
+    page: int | None = None,
+    page_size: int = 15,
+    step: str = "ALL",
+    month: str = "ALL",
+    date: str = "ALL",
+    search: str = "",
+):
     active_docs = session.exec(
         select(Document)
         .where(Document.status != SUPERSEDED_DOC_STATUS)
         .order_by(Document.issue_date.desc(), Document.created_at.desc())
     ).all()
-
-    all_items = session.exec(
-        select(DocumentItem).order_by(DocumentItem.item_id)
-    ).all()
-    items_by_doc: dict[str, list[DocumentItem]] = {}
-    for it in all_items:
-        items_by_doc.setdefault(it.doc_id, []).append(it)
 
     customers_map = {
         c.customer_id: c for c in session.exec(select(Customer)).all()
@@ -1158,16 +1352,99 @@ def list_documents(session: SessionDep, _current_user: CurrentUserDep):
         p.sku_id: p for p in session.exec(select(Product)).all()
     }
 
-    return [
-        serialize_document(
-            doc=d,
-            items=items_by_doc.get(d.doc_id, []),
-            customer=customers_map.get(d.customer_id),
-            creator_name=users_map.get(d.created_by, d.created_by),
-            products_map=products_map,
-        )
-        for d in active_docs
-    ]
+    if page is None:
+        all_items = session.exec(
+            select(DocumentItem).order_by(DocumentItem.item_id)
+        ).all()
+        items_by_doc: dict[str, list[DocumentItem]] = {}
+        for it in all_items:
+            items_by_doc.setdefault(it.doc_id, []).append(it)
+
+        return [
+            serialize_document(
+                doc=d,
+                items=items_by_doc.get(d.doc_id, []),
+                customer=customers_map.get(d.customer_id),
+                creator_name=users_map.get(d.created_by, d.created_by),
+                products_map=products_map,
+            )
+            for d in active_docs
+        ]
+
+    # โหมด Server-Side Pagination + Filtering: กรองและนับจำนวนก่อน แล้วค่อยดึง DocumentItem เฉพาะเอกสารในหน้านั้น
+    from document_service import format_date_to_thai_short
+
+    q = search.strip().lower()
+    tab_counts = {"ALL": len(active_docs), "QT": 0, "INV": 0, "RE": 0, "DO": 0}
+    avail_months: list[str] = []
+    avail_dates: list[str] = []
+
+    filtered_docs: list[Document] = []
+    for d in active_docs:
+        if d.doc_type_code in tab_counts:
+            tab_counts[d.doc_type_code] += 1
+        d_date = format_date_to_thai_short(d.issue_date)
+        d_month = " ".join(d_date.split(" ")[1:])
+        if d_month and d_month not in avail_months:
+            avail_months.append(d_month)
+        if d_date and d_date not in avail_dates:
+            avail_dates.append(d_date)
+
+        if step != "ALL" and d.doc_type_code != step:
+            continue
+        if month != "ALL" and d_month != month and month not in d_date:
+            continue
+        if date != "ALL" and d_date != date:
+            continue
+        cust = customers_map.get(d.customer_id)
+        cust_name = cust.company_name if cust else d.customer_id
+        if q and not (
+            q in d.doc_id.lower()
+            or q in cust_name.lower()
+            or q in (d.ref_doc_id or "").lower()
+            or q in (d.status or "").lower()
+        ):
+            continue
+        filtered_docs.append(d)
+
+    total = len(filtered_docs)
+    safe_ps = max(1, min(page_size, 100))
+    total_pages = max(1, (total + safe_ps - 1) // safe_ps)
+    safe_page = max(1, min(page, total_pages))
+    start = (safe_page - 1) * safe_ps
+    page_docs = filtered_docs[start : start + safe_ps]
+
+    # โหลด DocumentItem เฉพาะบิลในหน้าปัจจุบันเท่านั้น (ไม่โหลดทั้งตาราง!)
+    page_doc_ids = [d.doc_id for d in page_docs]
+    items_by_doc = {}
+    if page_doc_ids:
+        page_items = session.exec(
+            select(DocumentItem)
+            .where(DocumentItem.doc_id.in_(page_doc_ids))
+            .order_by(DocumentItem.item_id)
+        ).all()
+        for it in page_items:
+            items_by_doc.setdefault(it.doc_id, []).append(it)
+
+    return {
+        "items": [
+            serialize_document(
+                doc=d,
+                items=items_by_doc.get(d.doc_id, []),
+                customer=customers_map.get(d.customer_id),
+                creator_name=users_map.get(d.created_by, d.created_by),
+                products_map=products_map,
+            )
+            for d in page_docs
+        ],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_ps,
+        "total_pages": total_pages,
+        "tabCounts": tab_counts,
+        "availableMonths": avail_months,
+        "availableDates": avail_dates,
+    }
 
 
 @app.post("/api/documents")
@@ -1295,6 +1572,9 @@ def create_document_api(
             session.add(mv)
             created_movements.append((mv, prod.product_name))
         updated_products = list(touched_skus.values())
+        session.flush()
+        for sku_key in touched_skus:
+            sync_monthly_stock_balance(session, sku_key, now_utc)
 
     session.commit()
     session.refresh(new_doc)
@@ -1495,6 +1775,9 @@ def advance_document_step_api(
                 session.add(mv)
                 created_movements.append((mv, prod.product_name))
         updated_products = list(touched_skus.values())
+        session.flush()
+        for sku_key in touched_skus:
+            sync_monthly_stock_balance(session, sku_key, now_utc)
 
     session.commit()
     session.refresh(new_doc)
@@ -1578,6 +1861,9 @@ def void_document_api(
                 session.add(mv)
                 created_movements.append((mv, prod.product_name))
         updated_products = list(touched_skus.values())
+        session.flush()
+        for sku_key in touched_skus:
+            sync_monthly_stock_balance(session, sku_key, now_utc)
 
     target_doc.status = "ยกเลิก"
     target_doc.is_stock_deducted = False
@@ -1659,6 +1945,28 @@ def get_reports_dataset_api(session: SessionDep, _actor: ExecutiveOrAdminDep):
     return build_reports_payload(session)
 
 
+@app.get("/api/reports/stock-ledger")
+def get_stock_ledger_report_api(
+    session: SessionDep,
+    _actor: ExecutiveOrAdminDep,
+    year: str = "2026",
+    month: str = "พ.ย.",
+    view_mode: str = "summary",
+    sku_id: str = "",
+    page: int = 1,
+    page_size: int = 15,
+):
+    return build_stock_ledger_response(
+        session=session,
+        stock_year=year,
+        stock_month=month,
+        view_mode=view_mode,
+        sku_id=sku_id,
+        page=page,
+        page_size=page_size,
+    )
+
+
 @app.get("/api/reports/export")
 def export_report_csv_api(
     session: SessionDep,
@@ -1675,6 +1983,10 @@ def export_report_csv_api(
     vat_filter: str = "ALL",
     log_filter: str = "ALL",
     stock_filter: str = "ALL",
+    stock_view_mode: str = "summary",
+    stock_year: str = "2026",
+    stock_month: str = "พ.ย.",
+    sku_id: str = "",
 ):
     if report_type not in VALID_REPORT_TYPES:
         raise HTTPException(status_code=400, detail="ประเภทรายงานไม่ถูกต้อง")
@@ -1693,6 +2005,10 @@ def export_report_csv_api(
         vat_filter=vat_filter,
         log_filter=log_filter,
         stock_filter=stock_filter,
+        stock_view_mode=stock_view_mode,
+        stock_year=stock_year,
+        stock_month=stock_month,
+        sku_id=sku_id,
     )
     encoded_filename = quote(filename)
     return Response(

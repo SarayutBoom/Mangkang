@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Plus,
   PackagePlus,
@@ -21,6 +21,10 @@ import {
   exportToExcelCSV,
   PaginationBar,
 } from '../utils/helpers';
+import {
+  fetchProductsPageApi,
+  fetchStockMovementsPageApi,
+} from '../services/api';
 
 export default function WarehouseView({
   inventory,
@@ -35,6 +39,8 @@ export default function WarehouseView({
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
+  const [pagedProductsState, setPagedProductsState] = useState(null);
+  const [pagedMovementsState, setPagedMovementsState] = useState(null);
 
   // ตัวกรองสำหรับแท็บ "สต็อกสินค้า"
   const [stockStatusFilter, setStockStatusFilter] = useState('ALL');
@@ -45,6 +51,64 @@ export default function WarehouseView({
   const [logMonthFilter, setLogMonthFilter] = useState('ALL');
   const [logDateFilter, setLogDateFilter] = useState('ALL');
   const [logTypeFilter, setLogTypeFilter] = useState('ALL');
+
+  // ดึงข้อมูลสินค้าคลังแบบ Server-Side Pagination (ทีละ Page) จาก Backend
+  useEffect(() => {
+    if (activeTab !== 'stock') return;
+    let cancelled = false;
+    fetchProductsPageApi({
+      page: currentPage,
+      page_size: pageSize,
+      status: stockStatusFilter,
+      category: categoryFilter,
+      date: stockDateFilter,
+      search: searchQuery,
+    })
+      .then((res) => {
+        if (!cancelled) setPagedProductsState(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeTab,
+    currentPage,
+    pageSize,
+    stockStatusFilter,
+    categoryFilter,
+    stockDateFilter,
+    searchQuery,
+    inventory,
+  ]);
+
+  // ดึงประวัติความเคลื่อนไหวสต็อกแบบ Server-Side Pagination (ทีละ Page) จาก Backend
+  useEffect(() => {
+    if (activeTab !== 'logs') return;
+    let cancelled = false;
+    fetchStockMovementsPageApi({
+      page: currentPage,
+      page_size: pageSize,
+      log_type: logTypeFilter,
+      month: logMonthFilter,
+      date: logDateFilter,
+    })
+      .then((res) => {
+        if (!cancelled) setPagedMovementsState(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeTab,
+    currentPage,
+    pageSize,
+    logTypeFilter,
+    logMonthFilter,
+    logDateFilter,
+    stockLogs,
+  ]);
 
   // สถานะการส่งคำขอไป Backend API
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -625,7 +689,7 @@ export default function WarehouseView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredInventory.length === 0 ? (
+                {(pagedProductsState ? pagedProductsState.items : filteredInventory.slice((currentPage - 1) * pageSize, currentPage * pageSize)).length === 0 ? (
                   <tr>
                     <td
                       colSpan={isReadOnlyExecutive ? 5 : 6}
@@ -635,9 +699,10 @@ export default function WarehouseView({
                     </td>
                   </tr>
                 ) : (
-                  filteredInventory
-                    .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-                    .map((item) => {
+                  (pagedProductsState
+                    ? pagedProductsState.items
+                    : filteredInventory.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                  ).map((item) => {
                       const status = getInventoryStatus(item.stock, item.min);
 
                       return (
@@ -730,7 +795,7 @@ export default function WarehouseView({
           </div>
           <PaginationBar
             currentPage={currentPage}
-            totalItems={filteredInventory.length}
+            totalItems={pagedProductsState ? pagedProductsState.total : filteredInventory.length}
             pageSize={pageSize}
             onPageChange={setCurrentPage}
             onPageSizeChange={setPageSize}
@@ -754,16 +819,17 @@ export default function WarehouseView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredLogs.length === 0 ? (
+                {(pagedMovementsState ? pagedMovementsState.items : filteredLogs.slice((currentPage - 1) * pageSize, currentPage * pageSize)).length === 0 ? (
                   <tr>
                     <td colSpan={6} className="p-8 text-center text-xs text-slate-400">
                       ไม่พบประวัติความเคลื่อนไหวสต็อกที่ตรงตามตัวกรอง
                     </td>
                   </tr>
                 ) : (
-                  filteredLogs
-                    .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-                    .map((log) => (
+                  (pagedMovementsState
+                    ? pagedMovementsState.items
+                    : filteredLogs.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                  ).map((log) => (
                       <tr key={log.id} className="hover:bg-slate-50/60">
                         <td className="p-4 text-slate-500 whitespace-nowrap">
                           {log.date} {log.time ? `(${log.time})` : ''}
@@ -813,7 +879,7 @@ export default function WarehouseView({
           </div>
           <PaginationBar
             currentPage={currentPage}
-            totalItems={filteredLogs.length}
+            totalItems={pagedMovementsState ? pagedMovementsState.total : filteredLogs.length}
             pageSize={pageSize}
             onPageChange={setCurrentPage}
             onPageSizeChange={setPageSize}

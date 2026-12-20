@@ -349,6 +349,61 @@ export async function fetchReportsApi() {
   return parseResponseOrThrow(response, 'ไม่สามารถดึงข้อมูลรายงานธุรกิจจากฐานข้อมูลได้');
 }
 
+function buildQueryString(params = {}) {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      sp.set(k, String(v));
+    }
+  });
+  return sp.toString();
+}
+
+export async function fetchStockLedgerApi(params = {}) {
+  const qs = buildQueryString(params);
+  const response = await fetch(`${API_BASE_URL}/api/reports/stock-ledger?${qs}`, {
+    method: 'GET',
+    headers: getAuthHeaders(false),
+  });
+  return parseResponseOrThrow(response, 'ไม่สามารถดึงรายงานความเคลื่อนไหวสต็อกประจำเดือนได้');
+}
+
+export async function fetchDocumentsPageApi(params = {}) {
+  const qs = buildQueryString(params);
+  const response = await fetch(`${API_BASE_URL}/api/documents?${qs}`, {
+    method: 'GET',
+    headers: getAuthHeaders(false),
+  });
+  return parseResponseOrThrow(response, 'ไม่สามารถดึงข้อมูลเอกสารแบบแบ่งหน้าได้');
+}
+
+export async function fetchProductsPageApi(params = {}) {
+  const qs = buildQueryString(params);
+  const response = await fetch(`${API_BASE_URL}/api/products?${qs}`, {
+    method: 'GET',
+    headers: getAuthHeaders(false),
+  });
+  return parseResponseOrThrow(response, 'ไม่สามารถดึงข้อมูลสินค้าคลังแบบแบ่งหน้าได้');
+}
+
+export async function fetchStockMovementsPageApi(params = {}) {
+  const qs = buildQueryString(params);
+  const response = await fetch(`${API_BASE_URL}/api/stock-movements?${qs}`, {
+    method: 'GET',
+    headers: getAuthHeaders(false),
+  });
+  return parseResponseOrThrow(response, 'ไม่สามารถดึงประวัติความเคลื่อนไหวสต็อกแบบแบ่งหน้าได้');
+}
+
+export async function fetchCustomersPageApi(params = {}) {
+  const qs = buildQueryString(params);
+  const response = await fetch(`${API_BASE_URL}/api/customers?${qs}`, {
+    method: 'GET',
+    headers: getAuthHeaders(false),
+  });
+  return parseResponseOrThrow(response, 'ไม่สามารถดึงข้อมูลลูกค้าแบบแบ่งหน้าได้');
+}
+
 export async function downloadReportCsvApi(params = {}) {
   const searchParams = new URLSearchParams();
   Object.entries(params).forEach(([key, val]) => {

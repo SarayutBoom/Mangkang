@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Download,
   TrendingUp,
@@ -10,6 +10,9 @@ import {
   Calendar,
   Target,
   Loader2,
+  ClipboardList,
+  ArrowLeft,
+  ChevronRight,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -20,6 +23,10 @@ import {
   getVatConditionStyle,
   PaginationBar,
 } from '../utils/helpers';
+import {
+  fetchStockLedgerApi,
+  fetchStockMovementsPageApi,
+} from '../services/api';
 import TargetSettingsModal from '../components/TargetSettingsModal';
 
 export default function ReportsView({
@@ -55,6 +62,91 @@ export default function ReportsView({
   const [vatFilter, setVatFilter] = useState('ALL');
   const [stockFilter, setStockFilter] = useState('ALL');
   const [logFilter, setLogFilter] = useState('ALL');
+
+  // ตัวกรองสำหรับรายงานความเคลื่อนไหวสต็อก 3 มุมมอง (ดึงจาก Backend API แบบ Server-Side Pagination + ตาราง monthly_stock_balances)
+  const [stockViewMode, setStockViewMode] = useState('summary'); // 'summary' | 'card' | 'logs'
+  const [stockLedgerYear, setStockLedgerYear] = useState('2026');
+  const [stockLedgerMonth, setStockLedgerMonth] = useState('พ.ย.');
+  const [selectedStockSku, setSelectedStockSku] = useState('');
+  const [stockLedgerState, setStockLedgerState] = useState(null);
+  const [stockLedgerLoading, setStockLedgerLoading] = useState(false);
+  const [pagedLogsState, setPagedLogsState] = useState(null);
+  const [pagedLogsLoading, setPagedLogsLoading] = useState(false);
+
+  // ดึงรายงานสต็อกประจำเดือน / สต็อกการ์ดจาก Backend (ตาราง monthly_stock_balances) เมื่อเปลี่ยนงวดหรือเปลี่ยนหน้า
+  useEffect(() => {
+    if (activeReport !== 'stock_movement' || stockViewMode === 'logs') return;
+    let cancelled = false;
+    setStockLedgerLoading(true);
+    fetchStockLedgerApi({
+      year: stockLedgerYear,
+      month: stockLedgerMonth,
+      view_mode: stockViewMode,
+      sku_id: selectedStockSku,
+      page: currentPage,
+      page_size: pageSize,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setStockLedgerState(res);
+          if (stockViewMode === 'card' && !selectedStockSku && res.card?.id) {
+            setSelectedStockSku(res.card.id);
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setStockLedgerLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeReport,
+    stockViewMode,
+    stockLedgerYear,
+    stockLedgerMonth,
+    selectedStockSku,
+    currentPage,
+    pageSize,
+    stockLogs.length,
+    inventory.length,
+  ]);
+
+  // ดึงประวัติ Log รวมแบบ Server-Side Pagination (ทีละ Page) จาก Backend
+  useEffect(() => {
+    if (activeReport !== 'stock_movement' || stockViewMode !== 'logs') return;
+    let cancelled = false;
+    setPagedLogsLoading(true);
+    fetchStockMovementsPageApi({
+      page: currentPage,
+      page_size: pageSize,
+      log_type: logFilter,
+      year: yearFilter,
+      month: monthFilter,
+      date: dateFilter,
+    })
+      .then((res) => {
+        if (!cancelled) setPagedLogsState(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPagedLogsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeReport,
+    stockViewMode,
+    currentPage,
+    pageSize,
+    logFilter,
+    yearFilter,
+    monthFilter,
+    dateFilter,
+    stockLogs.length,
+  ]);
 
   const canManageTargets =
     !activeUser || activeUser.role === 'Executive' || activeUser.role === 'Admin';
@@ -240,19 +332,46 @@ export default function ReportsView({
   const totalSalesNet = validSalesDocs.reduce((s, d) => s + Number(d.amount || 0), 0);
 
   // ============================================================================
-  // 3. ข้อมูลรายงานความเคลื่อนไหวสต็อก (ดึงจากตาราง stock_movements ในฐานข้อมูล)
+  // 3. ข้อมูลรายงานความเคลื่อนไหวสต็อก 3 มุมมอง (รับผลคำนวณและแบ่งหน้าจาก Backend 100%)
   // ============================================================================
-  const filteredLogs = reportLogs.filter((l) => {
-    if (!matchesDateAndMonth(l.date)) return false;
-    if (logFilter === 'IN') return l.qty > 0 && !l.type.includes('คืน');
-    if (logFilter === 'OUT') return l.qty < 0;
-    if (logFilter === 'VOID') return l.type.includes('คืน');
-    return true;
-  });
-  const totalStockInQty = filteredLogs.filter((l) => l.qty > 0).reduce((s, l) => s + l.qty, 0);
-  const totalStockOutQty = filteredLogs
-    .filter((l) => l.qty < 0)
-    .reduce((s, l) => s + Math.abs(l.qty), 0);
+  const THAI_MONTH_NAMES = [
+    'ม.ค.',
+    'ก.พ.',
+    'มี.ค.',
+    'เม.ย.',
+    'พ.ค.',
+    'มิ.ย.',
+    'ก.ค.',
+    'ส.ค.',
+    'ก.ย.',
+    'ต.ค.',
+    'พ.ย.',
+    'ธ.ค.',
+  ];
+
+  const ledgerMonthLabel =
+    stockLedgerState?.periodLabel ||
+    (stockLedgerMonth === 'ALL'
+      ? `ทั้งปี ${stockLedgerYear}`
+      : `${stockLedgerMonth} ${stockLedgerYear}`);
+  const ledgerPrevMonthLabel = stockLedgerState?.prevPeriodLabel || `ปี ${Number(stockLedgerYear) - 1}`;
+  const ledgerStartTag = stockLedgerState?.startTag || (stockLedgerMonth === 'ALL' ? 'ต้นปี' : 'ต้นเดือน');
+  const ledgerEndTag = stockLedgerState?.endTag || (stockLedgerMonth === 'ALL' ? 'สิ้นปี' : 'สิ้นเดือน');
+
+  const pagedLedgerItems = stockLedgerState?.items || [];
+  const totalLedgerItems = stockLedgerState?.total ?? 0;
+  const skuOptionsList = stockLedgerState?.skuOptions || [];
+  const activeCardSku = stockLedgerState?.card || null;
+
+  const totalLedgerOpening = stockLedgerState?.summary?.totalOpening ?? 0;
+  const totalLedgerIn = stockLedgerState?.summary?.totalIn ?? 0;
+  const totalLedgerOut = stockLedgerState?.summary?.totalOut ?? 0;
+  const totalLedgerClosing = stockLedgerState?.summary?.totalClosing ?? 0;
+
+  const filteredLogs = pagedLogsState?.items || [];
+  const totalFilteredLogsCount = pagedLogsState?.total ?? 0;
+  const totalStockInQty = pagedLogsState?.totalInQty ?? 0;
+  const totalStockOutQty = pagedLogsState?.totalOutQty ?? 0;
 
   // ============================================================================
   // 4. ข้อมูลรายงานสต็อก & สั่งซื้อเพิ่ม (ดึงจากตาราง products ในฐานข้อมูล)
@@ -350,6 +469,10 @@ export default function ReportsView({
           vat_filter: vatFilter,
           log_filter: logFilter,
           stock_filter: stockFilter,
+          stock_view_mode: stockViewMode,
+          stock_year: stockLedgerYear,
+          stock_month: stockLedgerMonth,
+          sku_id: activeCardSku?.id || '',
         });
         if (onNotify) {
           onNotify('ส่งออกไฟล์รายงานสำเร็จ', downloadedName);
@@ -717,6 +840,204 @@ export default function ReportsView({
                 </div>
               )}
             </div>
+          </div>
+        ) : activeReport === 'stock_movement' ? (
+          <div className="px-6 py-3.5 bg-slate-50/60 space-y-3">
+            {/* บรรทัดที่ 1: ปุ่มสลับ 3 มุมมอง (สรุปรายเดือนยอดยกมา / สต็อกการ์ดรายสินค้า / Log รวม) + ตัวเลือกงวดเดือน + Export Excel */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 flex-wrap">
+                {[
+                  { id: 'summary', label: 'สรุปรายเดือน (ยอดยกมา-คงเหลือ)' },
+                  { id: 'card', label: 'สต็อกการ์ดรายสินค้า' },
+                  { id: 'logs', label: 'ประวัติ Log รวม' },
+                ].map((vm) => (
+                  <button
+                    key={vm.id}
+                    onClick={() => {
+                      setStockViewMode(vm.id);
+                      setCurrentPage(1);
+                    }}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                      stockViewMode === vm.id
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {vm.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                {stockViewMode === 'logs' ? (
+                  <div className="inline-flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shrink-0">
+                    <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span className="text-xs font-bold text-slate-500">ปี:</span>
+                    <select
+                      value={yearFilter}
+                      onChange={(e) => {
+                        setYearFilter(e.target.value);
+                        setMonthFilter('ALL');
+                        setDateFilter('ALL');
+                        setCurrentPage(1);
+                      }}
+                      className="bg-transparent text-xs font-extrabold text-indigo-700 focus:outline-none cursor-pointer"
+                    >
+                      {availableYears.map((y) => (
+                        <option key={y} value={y}>
+                          {y === 'ALL' ? 'ทุกปี' : `ปี ${y}`}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-xs font-bold text-slate-500">เดือน:</span>
+                    <select
+                      value={monthFilter}
+                      onChange={(e) => {
+                        setMonthFilter(e.target.value);
+                        setDateFilter('ALL');
+                        setCurrentPage(1);
+                      }}
+                      className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+                    >
+                      {availableMonths.map((m) => (
+                        <option key={m} value={m}>
+                          {m === 'ALL' ? 'ทุกเดือน' : m}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-xs font-bold text-slate-500">วันที่:</span>
+                    <select
+                      value={dateFilter}
+                      onChange={(e) => {
+                        setDateFilter(e.target.value);
+                        setCurrentPage(1);
+                      }}
+                      className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+                    >
+                      {availableDates.map((d) => (
+                        <option key={d} value={d}>
+                          {d === 'ALL' ? 'ทุกวันที่' : d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-2 bg-white px-3.5 py-1.5 rounded-xl border border-slate-200 shrink-0">
+                    <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span className="text-xs font-bold text-slate-500">ประจำงวด:</span>
+                    <select
+                      value={stockLedgerYear}
+                      onChange={(e) => {
+                        setStockLedgerYear(e.target.value);
+                        setCurrentPage(1);
+                      }}
+                      className="bg-transparent text-xs font-extrabold text-indigo-700 focus:outline-none cursor-pointer"
+                    >
+                      <option value="2026">ปี 2026</option>
+                      <option value="2025">ปี 2025</option>
+                      <option value="2024">ปี 2024</option>
+                    </select>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-xs font-bold text-slate-500">เดือน:</span>
+                    <select
+                      value={stockLedgerMonth}
+                      onChange={(e) => {
+                        setStockLedgerMonth(e.target.value);
+                        setCurrentPage(1);
+                      }}
+                      className="bg-transparent text-xs font-extrabold text-slate-800 focus:outline-none cursor-pointer"
+                    >
+                      <option value="ALL">ทุกเดือน (ทั้งปี)</option>
+                      {THAI_MONTH_NAMES.map((mName) => (
+                        <option key={mName} value={mName}>
+                          เดือน {mName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <button
+                  onClick={handleDownloadCurrentReport}
+                  disabled={isExporting}
+                  className="flex items-center gap-1.5 bg-emerald-600 text-white px-4 py-1.5 rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all shadow-sm shrink-0 disabled:opacity-60"
+                >
+                  {isExporting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isExporting ? 'กำลังส่งออก...' : 'Export Excel'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* บรรทัดที่ 2 (เฉพาะโหมดสต็อกการ์ด หรือ โหมด Log รวม) */}
+            {stockViewMode === 'card' && activeCardSku && (
+              <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-slate-200/70">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStockViewMode('summary');
+                      setCurrentPage(1);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับตารางสรุปรวม
+                  </button>
+                  <div className="inline-flex items-center gap-2 bg-white px-3.5 py-1.5 rounded-xl border border-indigo-200">
+                    <ClipboardList className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span className="text-xs font-bold text-slate-500">เลือกสินค้า:</span>
+                    <select
+                      value={activeCardSku.id}
+                      onChange={(e) => setSelectedStockSku(e.target.value)}
+                      className="bg-transparent text-xs font-extrabold text-indigo-800 focus:outline-none cursor-pointer"
+                    >
+                      {skuOptionsList.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.id} — {r.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold text-slate-500">
+                  ยอดยกมาจาก <b>{ledgerPrevMonthLabel}</b> ➔ สิ้นเดือน <b>{ledgerMonthLabel}</b>
+                </span>
+              </div>
+            )}
+
+            {stockViewMode === 'logs' && (
+              <div className="flex items-center gap-2 flex-wrap pt-2.5 border-t border-slate-200/70">
+                <span className="text-xs font-bold text-slate-500">ประเภทความเคลื่อนไหว:</span>
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 flex-wrap">
+                  {[
+                    { id: 'ALL', label: 'ทุกรายการ' },
+                    { id: 'IN', label: 'รับเข้าคลัง' },
+                    { id: 'OUT', label: 'ตัดสต็อกขาย' },
+                    { id: 'VOID', label: 'ดึงคืน (Void)' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => {
+                        setLogFilter(f.id);
+                        setCurrentPage(1);
+                      }}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                        logFilter === f.id
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="px-6 py-3.5 bg-slate-50/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1086,15 +1407,311 @@ export default function ReportsView({
       })()}
 
       {/* =====================================================================
-          REPORT 3: ความเคลื่อนไหวสต็อก
+          REPORT 3: ความเคลื่อนไหวสต็อก (3 มุมมอง: สรุปรายเดือนยอดยกมา / สต็อกการ์ดรายสินค้า / Log รวม)
          ===================================================================== */}
       {activeReport === 'stock_movement' && (() => {
-        const pagedLogs = filteredLogs.slice(
-          (currentPage - 1) * pageSize,
-          currentPage * pageSize
-        );
+        if (stockViewMode === 'summary') {
+          return (
+            <div className="space-y-4">
+              {stockLedgerLoading && pagedLedgerItems.length === 0 && (
+                <div className="p-8 bg-white rounded-2xl border border-slate-100 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                  <span>กำลังดึงสรุปยอดสต็อกจากฐานข้อมูล (monthly_stock_balances)...</span>
+                </div>
+              )}
+              {/* การ์ดสรุป 4 ช่อง: ยอดยกมาต้นเดือน / รับเข้า / จ่ายออก / คงเหลือสิ้นเดือน */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-4 rounded-2xl border border-blue-200/80 shadow-sm">
+                  <span className="text-xs font-semibold text-blue-600 block">
+                    รวมยอดยกมาจาก {ledgerPrevMonthLabel}
+                  </span>
+                  <span className="text-xl font-black text-blue-700 mt-1 block">
+                    {formatCurrency(totalLedgerOpening)} หน่วย
+                  </span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm">
+                  <span className="text-xs font-semibold text-emerald-600 block">
+                    รวมรับเข้า / คืนสต็อกในงวด {ledgerMonthLabel}
+                  </span>
+                  <span className="text-xl font-black text-emerald-600 mt-1 block">
+                    +{formatCurrency(totalLedgerIn)} หน่วย
+                  </span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-rose-200/80 shadow-sm">
+                  <span className="text-xs font-semibold text-rose-600 block">
+                    รวมจ่ายออก / ตัดขายในงวด {ledgerMonthLabel}
+                  </span>
+                  <span className="text-xl font-black text-rose-600 mt-1 block">
+                    -{formatCurrency(totalLedgerOut)} หน่วย
+                  </span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-sm">
+                  <span className="text-xs font-semibold text-indigo-600 block">
+                    รวมยอดคงเหลือ{ledgerEndTag} {ledgerMonthLabel}
+                  </span>
+                  <span className="text-xl font-black text-indigo-700 mt-1 block">
+                    {formatCurrency(totalLedgerClosing)} หน่วย
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                  <span>
+                    ดึงจากตาราง <b>monthly_stock_balances</b> (แบ่งหน้าฝั่ง Backend): <b>ยอดยกมาจาก {ledgerPrevMonthLabel}</b> + <b>รับเข้า</b> − <b>จ่ายออก</b> = <b>คงเหลือ ({ledgerMonthLabel})</b>
+                  </span>
+                  <span className="text-[11px] font-bold text-indigo-600">
+                    คลิกที่รายการสินค้าเพื่อเปิดดูสต็อกการ์ดรายวัน
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="bg-slate-50/70 text-slate-500 border-b border-slate-100">
+                        <th className="p-4 font-semibold">รหัสสินค้า (SKU)</th>
+                        <th className="p-4 font-semibold">ชื่อสินค้า / หมวดหมู่</th>
+                        <th className="p-4 font-semibold text-right text-blue-700">
+                          ยอดยกมา ({ledgerPrevMonthLabel})
+                        </th>
+                        <th className="p-4 font-semibold text-right text-emerald-700">
+                          รับเข้า (+)
+                        </th>
+                        <th className="p-4 font-semibold text-right text-rose-700">
+                          จ่ายออก (-)
+                        </th>
+                        <th className="p-4 font-semibold text-right text-indigo-700">
+                          คงเหลือ ({ledgerMonthLabel})
+                        </th>
+                        <th className="p-4 font-semibold text-center">สต็อกการ์ด</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {pagedLedgerItems.map((r) => (
+                        <tr
+                          key={r.id}
+                          onClick={() => {
+                            setSelectedStockSku(r.id);
+                            setStockViewMode('card');
+                          }}
+                          className="hover:bg-indigo-50/40 cursor-pointer transition-colors"
+                        >
+                          <td className="p-4 font-bold text-indigo-600">{r.id}</td>
+                          <td className="p-4">
+                            <p className="font-bold text-slate-900">{r.name}</p>
+                            <p className="text-[11px] text-slate-400">
+                              {r.category} • {r.movementCount > 0 ? `เคลื่อนไหว ${r.movementCount} ครั้ง` : 'ไม่มีรายการเคลื่อนไหวในงวดนี้'}
+                            </p>
+                          </td>
+                          <td className="p-4 text-right font-bold text-blue-700 bg-blue-50/30">
+                            {formatCurrency(r.openingQty)}{' '}
+                            <span className="text-[11px] font-medium text-slate-400">{r.unit}</span>
+                          </td>
+                          <td className="p-4 text-right font-extrabold text-emerald-600">
+                            {r.inQty > 0 ? `+${formatCurrency(r.inQty)}` : '-'}
+                          </td>
+                          <td className="p-4 text-right font-extrabold text-rose-600">
+                            {r.outQty > 0 ? `-${formatCurrency(r.outQty)}` : '-'}
+                          </td>
+                          <td className="p-4 text-right font-black text-indigo-900 bg-indigo-50/30">
+                            {formatCurrency(r.closingQty)}{' '}
+                            <span className="text-[11px] font-medium text-slate-500">{r.unit}</span>
+                          </td>
+                          <td className="p-4 text-center">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold hover:bg-indigo-100">
+                              ดูรายวัน <ChevronRight className="w-3.5 h-3.5" />
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationBar
+                  currentPage={currentPage}
+                  totalItems={totalLedgerItems}
+                  pageSize={pageSize}
+                  onPageChange={setCurrentPage}
+                  onPageSizeChange={setPageSize}
+                />
+              </div>
+            </div>
+          );
+        }
+
+        if (stockViewMode === 'card' && activeCardSku) {
+          return (
+            <div className="space-y-4">
+              {/* การ์ดสรุป 4 ช่องสำหรับสินค้าที่เลือก */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-4 rounded-2xl border border-blue-200/80 shadow-sm">
+                  <span className="text-xs font-semibold text-blue-600 block">
+                    ยอดยกมาจาก {ledgerPrevMonthLabel}
+                  </span>
+                  <span className="text-xl font-black text-blue-700 mt-1 block">
+                    {formatCurrency(activeCardSku.openingQty)} {activeCardSku.unit}
+                  </span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm">
+                  <span className="text-xs font-semibold text-emerald-600 block">
+                    รับเข้า / คืนสต็อกในเดือน {ledgerMonthLabel}
+                  </span>
+                  <span className="text-xl font-black text-emerald-600 mt-1 block">
+                    +{formatCurrency(activeCardSku.inQty)} {activeCardSku.unit}
+                  </span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-rose-200/80 shadow-sm">
+                  <span className="text-xs font-semibold text-rose-600 block">
+                    จ่ายออก / ตัดขายในเดือน {ledgerMonthLabel}
+                  </span>
+                  <span className="text-xl font-black text-rose-600 mt-1 block">
+                    -{formatCurrency(activeCardSku.outQty)} {activeCardSku.unit}
+                  </span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-sm">
+                  <span className="text-xs font-semibold text-indigo-600 block">
+                    ยอดคงเหลือสิ้นเดือน {ledgerMonthLabel}
+                  </span>
+                  <span className="text-xl font-black text-indigo-700 mt-1 block">
+                    {formatCurrency(activeCardSku.closingQty)} {activeCardSku.unit}
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      สต็อกการ์ด (Stock Card): {activeCardSku.id} — {activeCardSku.name}
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      หมวดหมู่: {activeCardSku.category} • หน่วยนับ: {activeCardSku.unit} • แสดงยอดยกมาและยอดคงเหลือสะสมทีละรายการตั้งแต่ต้นเดือนจนถึงสิ้นเดือน {ledgerMonthLabel}
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="bg-slate-50/70 text-slate-500 border-b border-slate-100">
+                        <th className="p-4 font-semibold">วันที่ / เวลา</th>
+                        <th className="p-4 font-semibold">ประเภทรายการ</th>
+                        <th className="p-4 font-semibold">เอกสารอ้างอิง & เหตุผล</th>
+                        <th className="p-4 font-semibold text-right text-emerald-700">รับเข้า (+)</th>
+                        <th className="p-4 font-semibold text-right text-rose-700">จ่ายออก (-)</th>
+                        <th className="p-4 font-semibold text-right text-indigo-700">
+                          คงเหลือสะสม ({activeCardSku.unit})
+                        </th>
+                        <th className="p-4 font-semibold">ผู้ทำรายการ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {/* แถวที่ 1: ยอดยกมาจากงวดก่อน */}
+                      <tr className="bg-blue-50/60">
+                        <td className="p-4 font-extrabold text-blue-800">{ledgerStartTag}</td>
+                        <td className="p-4">
+                          <span className="px-2.5 py-0.5 rounded-md font-extrabold bg-blue-100 text-blue-800">
+                            ยอดยกมาจาก {ledgerPrevMonthLabel}
+                          </span>
+                        </td>
+                        <td className="p-4 font-semibold text-blue-900">
+                          ยอดคงเหลือยกยอดตั้งต้นเข้าสู่งวด {ledgerMonthLabel}
+                        </td>
+                        <td className="p-4 text-right text-slate-400">-</td>
+                        <td className="p-4 text-right text-slate-400">-</td>
+                        <td className="p-4 text-right font-black text-blue-800 text-sm">
+                          {formatCurrency(activeCardSku.openingQty)}
+                        </td>
+                        <td className="p-4 text-slate-400">-</td>
+                      </tr>
+
+                      {/* แถวรายการเคลื่อนไหวจริงในเดือน (เรียงจากต้นเดือน -> สิ้นเดือน) */}
+                      {activeCardSku.cardRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="p-6 text-center text-slate-400 font-medium">
+                            ไม่มีรายการเคลื่อนไหวเข้า-ออกในเดือน {ledgerMonthLabel} (ยอดคงเหลือเท่ากับยอดยกมา)
+                          </td>
+                        </tr>
+                      ) : (
+                        activeCardSku.cardRows.map((cr) => (
+                          <tr key={cr.id} className="hover:bg-slate-50/60">
+                            <td className="p-4 text-slate-600 font-medium">
+                              {cr.date} {cr.time ? `(${cr.time})` : ''}
+                            </td>
+                            <td className="p-4">
+                              <span
+                                className={`px-2 py-0.5 rounded-md font-bold ${
+                                  cr.type.includes('แก้ไข')
+                                    ? 'bg-purple-100 text-purple-800'
+                                    : cr.type.includes('คืน')
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : cr.qty > 0
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-indigo-100 text-indigo-800'
+                                }`}
+                              >
+                                {cr.type}
+                              </span>
+                            </td>
+                            <td className="p-4 font-medium text-slate-700">
+                              {cr.note || '-'}
+                              {cr.ref && (
+                                <span className="text-[11px] text-indigo-600 font-bold ml-1">
+                                  [{cr.ref}]
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-4 text-right font-extrabold text-emerald-600">
+                              {cr.qtyIn > 0 ? `+${formatCurrency(cr.qtyIn)}` : '-'}
+                            </td>
+                            <td className="p-4 text-right font-extrabold text-rose-600">
+                              {cr.qtyOut > 0 ? `-${formatCurrency(cr.qtyOut)}` : '-'}
+                            </td>
+                            <td className="p-4 text-right font-black text-slate-900">
+                              {formatCurrency(cr.balanceAfter)}
+                            </td>
+                            <td className="p-4 text-slate-700 font-bold">{cr.actor}</td>
+                          </tr>
+                        ))
+                      )}
+
+                      {/* แถวสุดท้าย: ยอดคงเหลือสิ้นงวด */}
+                      <tr className="bg-emerald-50/70 border-t-2 border-emerald-200">
+                        <td className="p-4 font-extrabold text-emerald-900">{ledgerEndTag}</td>
+                        <td className="p-4">
+                          <span className="px-2.5 py-0.5 rounded-md font-extrabold bg-emerald-100 text-emerald-800">
+                            ยอดคงเหลือ{ledgerEndTag} ({ledgerMonthLabel})
+                          </span>
+                        </td>
+                        <td className="p-4 font-bold text-emerald-900">
+                          รวมความเคลื่อนไหวในเดือนทั้งหมด {activeCardSku.movementCount} รายการ
+                        </td>
+                        <td className="p-4 text-right font-extrabold text-emerald-700">
+                          +{formatCurrency(activeCardSku.inQty)}
+                        </td>
+                        <td className="p-4 text-right font-extrabold text-rose-700">
+                          -{formatCurrency(activeCardSku.outQty)}
+                        </td>
+                        <td className="p-4 text-right font-black text-emerald-900 text-sm">
+                          {formatCurrency(activeCardSku.closingQty)}
+                        </td>
+                        <td className="p-4 text-slate-400">-</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        const pagedLogs = filteredLogs;
         return (
           <div className="space-y-4">
+            {pagedLogsLoading && pagedLogs.length === 0 && (
+              <div className="p-6 bg-white rounded-2xl border border-slate-100 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                <span>กำลังดึงประวัติความเคลื่อนไหวสต็อกจาก Backend (หน้า {currentPage})...</span>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm">
                 <span className="text-xs font-semibold text-emerald-600 block">
@@ -1174,7 +1791,7 @@ export default function ReportsView({
               </div>
               <PaginationBar
                 currentPage={currentPage}
-                totalItems={filteredLogs.length}
+                totalItems={totalFilteredLogsCount}
                 pageSize={pageSize}
                 onPageChange={setCurrentPage}
                 onPageSizeChange={setPageSize}
