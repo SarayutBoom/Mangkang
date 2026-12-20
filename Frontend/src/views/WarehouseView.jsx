@@ -11,6 +11,7 @@ import {
   UserCheck,
   AlertCircle,
   Loader2,
+  FolderPlus,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -57,7 +58,20 @@ export default function WarehouseView({
 
   const isReadOnlyExecutive = activeUser?.role === 'Executive';
 
-  // Modal 2: Add New SKU
+  // หมวดหมู่สินค้าที่ผู้ใช้สร้างเพิ่มเติม (บันทึกลง localStorage ควบคู่กับหมวดหมู่จากตาราง products ในฐานข้อมูล)
+  const [customCategories, setCustomCategories] = useState(() => {
+    try {
+      const saved = localStorage.getItem('mangkang_custom_categories');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryError, setCategoryError] = useState('');
+
+  // Modal 2: เพิ่มสินค้าใหม่
   const [newSkuModal, setNewSkuModal] = useState(false);
   const [newProduct, setNewProduct] = useState({
     name: '',
@@ -80,7 +94,37 @@ export default function WarehouseView({
   const [adjustQty, setAdjustQty] = useState(1);
   const [adjustReason, setAdjustReason] = useState('');
 
-  const categories = ['ALL', ...new Set(inventory.map((i) => i.category).filter(Boolean))];
+  const categoryOptions = Array.from(
+    new Set([
+      ...inventory.map((i) => i.category).filter(Boolean),
+      ...customCategories.filter(Boolean),
+    ])
+  );
+  const categories = ['ALL', ...categoryOptions];
+
+  const handleAddCategory = (e) => {
+    e.preventDefault();
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      setCategoryError('กรุณากรอกชื่อหมวดหมู่สินค้า');
+      return;
+    }
+    if (categoryOptions.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      setCategoryError(`หมวดหมู่ "${trimmed}" มีอยู่ในระบบแล้ว`);
+      return;
+    }
+    const updated = [...customCategories, trimmed];
+    setCustomCategories(updated);
+    try {
+      localStorage.setItem('mangkang_custom_categories', JSON.stringify(updated));
+    } catch {
+      // ignore storage quota errors
+    }
+    setNewProduct((prev) => ({ ...prev, category: trimmed }));
+    setNewCategoryName('');
+    setCategoryError('');
+    setCategoryModalOpen(false);
+  };
   const stockDates = ['ALL', ...new Set(inventory.map((i) => i.updatedDate).filter(Boolean))];
   const logMonths = ['ALL', ...new Set(stockLogs.map((l) => l.month).filter(Boolean))];
   const logDates = [
@@ -376,15 +420,30 @@ export default function WarehouseView({
                 มุมมองผู้บริหาร (ดูข้อมูลอย่างเดียว - Read Only)
               </span>
             ) : (
-              <button
-                onClick={() => {
-                  setModalError('');
-                  setNewSkuModal(true);
-                }}
-                className="flex items-center gap-1.5 bg-indigo-600 text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-indigo-700 shadow-sm transition-colors"
-              >
-                <Plus className="w-4 h-4" /> สร้างรหัสสินค้าใหม่ (SKU)
-              </button>
+              <>
+                <button
+                  onClick={() => {
+                    setCategoryError('');
+                    setNewCategoryName('');
+                    setCategoryModalOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-indigo-100 transition-colors"
+                >
+                  <FolderPlus className="w-4 h-4" /> เพิ่มหมวดหมู่
+                </button>
+                <button
+                  onClick={() => {
+                    setModalError('');
+                    if (categoryOptions.length > 0 && !categoryOptions.includes(newProduct.category)) {
+                      setNewProduct((prev) => ({ ...prev, category: categoryOptions[0] }));
+                    }
+                    setNewSkuModal(true);
+                  }}
+                  className="flex items-center gap-1.5 bg-indigo-600 text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-indigo-700 shadow-sm transition-colors"
+                >
+                  <Plus className="w-4 h-4" /> เพิ่มสินค้า
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -855,13 +914,13 @@ export default function WarehouseView({
       )}
 
       {/* =====================================================================
-          Modal 2: สร้างรหัสสินค้าใหม่ (New SKU)
+          Modal 2: เพิ่มสินค้าใหม่ (เลือกหมวดหมู่ผ่าน Dropdown ได้)
          ===================================================================== */}
       {newSkuModal && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
             <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">สร้างรหัสสินค้าใหม่ (New SKU)</h3>
+              <h3 className="text-base font-bold text-slate-900">เพิ่มสินค้าใหม่</h3>
               <button
                 type="button"
                 onClick={() => !isSubmitting && setNewSkuModal(false)}
@@ -890,14 +949,32 @@ export default function WarehouseView({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">หมวดหมู่</label>
-                  <input
-                    type="text"
-                    maxLength={80}
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-bold text-slate-700">หมวดหมู่</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoryError('');
+                        setNewCategoryName('');
+                        setCategoryModalOpen(true);
+                      }}
+                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800"
+                    >
+                      + เพิ่มหมวดหมู่
+                    </button>
+                  </div>
+                  <select
+                    required
                     value={newProduct.category}
                     onChange={(e) => setNewProduct({ ...newProduct, category: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
-                  />
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 cursor-pointer"
+                  >
+                    {categoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">หน่วยนับ</label>
@@ -959,6 +1036,83 @@ export default function WarehouseView({
                 >
                   {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>{isSubmitting ? 'กำลังบันทึก...' : 'บันทึกสินค้าใหม่'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          Modal เพิ่มหมวดหมู่สินค้าใหม่
+         ===================================================================== */}
+      {categoryModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-indigo-50/60">
+              <div className="flex items-center gap-2">
+                <FolderPlus className="w-4 h-4 text-indigo-600" />
+                <h3 className="text-base font-bold text-slate-900">เพิ่มหมวดหมู่สินค้าใหม่</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCategoryModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleAddCategory} className="p-5 space-y-4 text-xs">
+              {categoryError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-700 font-bold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{categoryError}</span>
+                </div>
+              )}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  หมวดหมู่ที่มีอยู่ในระบบ ({categoryOptions.length} หมวดหมู่)
+                </label>
+                <div className="flex flex-wrap gap-1.5 p-3 bg-slate-50 rounded-xl border border-slate-200 max-h-32 overflow-y-auto">
+                  {categoryOptions.map((cat) => (
+                    <span
+                      key={cat}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700"
+                    >
+                      {cat}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">ชื่อหมวดหมู่ใหม่</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  placeholder="เช่น อุปกรณ์คอมพิวเตอร์, แฟ้มและซองเอกสาร..."
+                  value={newCategoryName}
+                  onChange={(e) => {
+                    setNewCategoryName(e.target.value);
+                    if (categoryError) setCategoryError('');
+                  }}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCategoryModalOpen(false)}
+                  className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl font-bold bg-indigo-600 text-white hover:bg-indigo-700"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>บันทึกหมวดหมู่</span>
                 </button>
               </div>
             </form>
